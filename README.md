@@ -1,6 +1,6 @@
 # ScareBooth
 
-A local horror photobooth. Guests take four photos. The first three are normal. During the fourth, a jump-scare appears inside the live camera picture while the booth quietly takes a burst of reaction shots. The iPad is only used to start a session. Everything else happens on the main display, and ScareBooth automatically picks the biggest reaction for the 4-photo strip.
+A local horror photobooth, in English and 中文 together. Guests read how it works, then answer five questions on the big screen; four of them end in a photo. The first three are normal. During the fourth, a jump-scare appears inside the live camera picture while the booth quietly takes a burst of reaction shots. The iPad is only used to start a session. Everything else happens on the main display, and ScareBooth automatically picks the biggest reaction for the 4-photo strip.
 
 Everything runs on one Windows PC. You don't need an account, a cloud service or internet access during the event.
 
@@ -66,18 +66,20 @@ Other options are documented in the comments at the top of that file: the port n
 
 ## 3. Guest experience
 
-1. **iPad → Start.** The session starts straight away. That's the only time guests touch the iPad until the print question. The session video starts recording now.
-2. **For each of the 4 photos, on the main display:**
-   - **The question pops up** above the camera picture (e.g. *"Who said 'I love you' first?"*).
-   - **An answer timer** (6 s by default) drains while the couple answers out loud.
-   - **"Now strike a pose!"** and the heart **countdown** 3-2-1 below the camera picture.
-3. **Photos 1–3:** the **main display blinks black** as the photo is taken. Faces are lit by the room light, or by the flash light if you switch on *Also fire the flash light for photos 1–3* in the Lights card. (To make the screen itself the flash instead, choose *White* under *Timing & photos → Screen flash colour*.) The booth takes a burst of photos **before, during and after** the flash (8 by default) and **keeps the best one**: eyes open, faces well lit (not too dark or blown out), sharp, and everyone in the picture. If the lights box is set up, the flash light can fire too.
-4. **Photo 4, the jump scare:** the question and countdown start as normal, but the **jump-scare video cuts in early**, at a random moment during the countdown. At the same instant **the room light turns off, the LED strip turns red and the flash light comes on**. 6 reaction photos are taken, then the lights go back to normal. **The booth picks the best reaction itself:** the biggest jump, well lit, sharp, faces visible.
-5. **The session video stops** once the last photo is taken. It's saved on the PC only.
-6. **The strip appears on the main display** and is saved on the PC.
-7. **The strip prints automatically:** one 4R sheet, cut into **2 strips** (if printing is on). If you turn on *Ask guests how many prints they want*, the iPad asks instead.
-8. **QR codes appear** on the main display and the iPad, so guests can download the strip and photos on their phone.
-9. After 25 s, or when someone taps **Start a new session** on the iPad, the booth resets.
+1. **iPad → Start.** Everything guests see is shown in **English with the Chinese underneath**: the instructions, every question, the countdown labels, print and download messages, and the phone download page.
+2. **Instructions** appear on the **main display** (the iPad just says to read them on the big screen) (*How it works*, editable in the console; the scare is never mentioned). Guests press the second **Start** on the iPad (or **Back**). After 90 s with nobody pressing Start, the booth returns to the language screen. The session video starts recording when they press Start.
+3. **Five questions on the main display, at the top of the screen:**
+   - **Question 1 is a warm-up:** the couple answers it, and **no photo is taken**.
+   - **Questions 2–5 each end in a photo** (4 photos in total).
+   - **The question pops up at the top**, and **an answer timer** drains while the couple answers out loud (time set per question).
+   - **The question disappears** and the heart **countdown** 3-2-1 runs over the camera picture.
+4. **Photos 1–3 (questions 2–4):** the **main display blinks black** as the photo is taken. Faces are lit by the room light, or by the flash light if you switch on *Also fire the flash light for photos 1–3* in the Lights card. (To make the screen itself the flash instead, choose *White* under *Timing & photos → Screen flash colour*.) The booth takes a burst of photos **before, during and after** the flash (8 by default) and **keeps the best one**: eyes open, faces well lit (not too dark or blown out), sharp, and everyone in the picture. If the lights box is set up, the flash light can fire too.
+5. **Photo 4, the jump scare (question 5):** the question and countdown start as normal, but the **jump-scare video cuts straight in while the countdown shows “2”** (no black screen; set *Scare strikes on countdown number* in the console, or 0 for a random moment). At the same instant **the room light turns off, the LED strip turns red and the flash light comes on**. 10 reaction photos are taken over 3 s, starting 0.3 s after the scare appears so they catch the couple's reaction (settings in *Timing & photos*), then the lights go back to normal. **The booth picks the best reaction itself:** the biggest jump, well lit, sharp, faces visible.
+6. **The session video stops** once the last photo is taken. It's saved on the PC only.
+7. **The strip appears on the main display** and is saved on the PC.
+8. **The strip prints automatically:** one 4R sheet, cut into **2 strips** (if printing is on). If you turn on *Ask guests how many prints they want*, the iPad asks instead.
+9. **QR codes appear** on the main display and the iPad, so guests can download the strip and photos on their phone.
+10. After 25 s, or when someone taps **Start a new session** on the iPad, the booth goes back to the start screen.
 
 *Optional (console → Timing & photos):* show a warning screen before starting, or let guests pick the final photo on the iPad.
 
@@ -106,11 +108,13 @@ Each session is recorded from Start until the last photo: the camera picture plu
 | **Sound** | Set the master volume. Choose the sting sound (built-in, none, or an uploaded MP3/WAV/OGG/M4A). Choose whether to play the scare video's own audio. **Test sound** plays it on the booth. |
 | **QR download** | Turn the QR code on or off, choose the PC address it uses, and enter the booth Wi-Fi details for the *Join Wi-Fi* code. |
 | **Printing** | Ask guests how many prints, set the maximum (4), choose what prints if they don't answer (1 copy), choose the paper layout, run a test print, and see the sheets-printed counter. Reprints are done from the gallery. |
-| **Timing & photos** | Answer time after each question (6 s), countdown (3 s), screen flash on/off and its length, how many photos are taken around each flash (8), when the scare strikes during the final countdown, the number of jump-scare reaction photos (6), and the optional warning screen and iPad picker.  **Black flash before the scare** (default 200 ms, 0 = off): on the last photo the screen cuts to black for a moment and comes back with the scare already there, so it appears out of nowhere. For “3, 2, black, scare”, set *Scare strikes* earliest and latest to about 2.0 s with a 3 s countdown.|
+| **Questions** | The **five questions in English and 中文** (both are shown, the Chinese under the English). Question 1 is a warm-up with no photo; questions 2–5 each end in a photo. Each has its own **time to answer**, and questions 2–5 their own **countdown**. The scare strikes during question 5's countdown. |
+| **Instructions** | The welcome/instructions screen on the main display, in English and 中文 (line N of each go together). Simple format, one item per line: `# Heading` (big, bold), `1. Step`, `! Big line`, `[ Tap to start ]`, anything else is a normal sentence. |
+| **Timing & photos** | Screen flash on/off and its length, how many photos are taken around each flash (8), when the scare strikes during the final countdown, the number of jump-scare reaction photos (6), and the optional warning screen and iPad picker.  **Black flash before the scare** (default 200 ms, 0 = off): on the last photo the screen cuts to black for a moment and comes back with the scare already there, so it appears out of nowhere. For “3, 2, black, scare”, set *Scare strikes* earliest and latest to about 2.0 s with a 3 s countdown.|
 | **Session video** | Record on/off, sound on/off, which microphone, video quality, and whether to keep every burst photo (not only the best). |
 | **Lights** | Connect the ScareBooth Lights box (or the Simulator), live preview of the room light, strip and flash, test buttons (including **⚡ Test jump-scare lights**), colours, brightness, LED count, and timing. |
 | **WiZ bulb** | Find WiZ bulbs on the network, connection status, live colour preview, idle / session / jump-scare colours and brightness, test buttons. |
-| **Questions on the main display** | Edit the four questions the couple answers (and the optional warning text). |
+| **Questions on the main display** | Edit the five questions in both languages (and the optional warning text). |
 | **Photo strip** | Set the title, footer line and whether the date shows. **Preview strip design** shows a sample. |
 
 Settings save as you change them. They go straight to the display and iPad, and they're stored in `data\settings.json`.
@@ -150,6 +154,8 @@ ScareBooth sends each strip **straight to the printer**. The booth PC prints it 
 2. **Set the paper in the printer's Windows preferences** (*Settings → Printers & scanners → your printer → Printing preferences*): paper **4×6 in** (or 2×6), **borderless** if available, and **2-inch cut** on dye-sub photobooth printers. ScareBooth also picks a matching 4×6 or 2×6 paper size automatically when the driver offers one.
 
    **DNP DS-RX1HS (two 2×6 strips from one 4R sheet):** load the **6-inch (4×6 / 6×8) media**. In *Printing preferences → Layout → Advanced*: **Paper Size: PR (4x6)**, **2inch cut: Enable**, **Border: Disable**, then OK and Apply. ScareBooth always picks *PR (4x6)* itself (or *(6x4)*, the other size DNP can cut), but the **2inch cut** switch only exists in the driver, so it must be set there once. The console shows this reminder when a DNP printer is selected.
+
+   **Strip shifted or cut at one edge?** DNP printers print slightly larger than the paper (so there are no white edges), and the picture may not land exactly in the middle. In the console's **Print** card press **📏 Alignment test**: it prints coloured frames 1 mm apart on every edge. On each edge read the number of the first frame you can see fully; top and bottom (and left and right) should match. Then set **Move up/down** and **Move left/right** (e.g. top 0, bottom 3 → −1.5 mm = up 1.5 mm), and lower **Size** to about 97 % if both ends are still cut. Repeat the alignment test until it's even.
 3. In the console under **Printing**:
    - Tick **Print strips for guests**. By default every session prints **once, automatically** (one 4R sheet = **2 strips** with the DNP), with no question on the iPad. Tick **Ask guests how many prints they want** only if you want guests to choose.
    - Leave **Print method** on **Straight to the printer**.
@@ -191,7 +197,7 @@ ScareBooth also drives **WiZ** colour bulbs directly over the booth router, with
 3. In the console's **WiZ bulb** card, tick **Control the WiZ bulb from ScareBooth** and press **Find bulbs**, then **Use** next to your bulb (or type its IP; several bulbs: separate with commas).
 4. Press **⚡ Test jump-scare lights**. The bulb should turn red, then back to the session colour.
 
-Colours and brightness are in the same card. The bulb's status shows *Connected* when it answers. WiZ bulbs take about 0.1 s to change, so they're used for room colour only; the camera flash stays on the USB lights box.
+Pick colours with one tap in the same card: **Candle, Warm white, Light warm (default while waiting), Neutral, Cool white** use the bulb's own white LEDs (no purple tint); **Blush pink, Rose** and **Custom** use the colour LEDs. The jump scare has its own colour (Blood red by default) and its own **Jump-scare brightness** slider.
 
 ### Strip design image
 
@@ -273,6 +279,8 @@ Back up or empty the `data` folder between events. You can browse and download e
 | Phones can't open the QR link | The phone must be on the same Wi-Fi as the PC (use the *Join Wi-Fi* code). Check the QR uses the right PC address in the console, and run `allow-ipad-access.bat`. |
 | Nothing prints | In the console, check **Print method** is *Straight to the printer* and the right **Printer** is selected (not a PDF printer). Check the printer prints a Windows test page, then use **Test print**. The console shows the exact error if Windows refuses the job. |
 | A print dialog or "Save as PDF" appears | You're on the *Through the display browser* method. Switch to **Straight to the printer**. |
+| iPad says “A session is already in progress” | The iPad page was still the old version after an update. Reload it once (pull down in Safari, or close and reopen the Home Screen app). From this version on, the iPad and display reload themselves after an update, between sessions. |
+| Session video laggy or sound out of sync | Fixed: with a sideways camera the video is now turned upright in a background worker that keeps the camera's own timing, so it stays smooth and in sync even while the jump scare plays. Use Chrome, Edge or Brave. Old videos recorded before this update stay as they were. |
 | Full screen needs several F11 presses | Fixed: on the display, **F11** (or **F**, or a double-click) now switches full screen on and off in one press. `start-scarebooth.bat` opens it full screen already. |
 | Print is cropped or has borders | Set paper size, borderless and scaling in the printer's *Printing preferences*, then **Test print** again. |
 | *Port 8080 is already in use* | ScareBooth is already running in another window. Or set `PORT=8090` at the top of `start-scarebooth.bat`. |
@@ -324,6 +332,7 @@ Back up or empty the `data` folder between events. You can browse and download e
 
 ## 13. How it's built
 
+- `public/js/best-shot.js` picks the best photo of each burst: it first rules out blurry photos, blown-out (over-exposed) photos and photos missing someone, prefers the moment the countdown hit zero for photos 1–3, and then the best eyes/exposure/sharpness; for the jump scare it picks the **most scared faces** (surprised/fearful expression, mouth open, eyes wide), using face models bundled in `public/vendor/face-api/model` (works offline).
 - `server/wiz.js` talks to WiZ bulbs over the local network (UDP port 38899).
 - `server/lights.js` talks to the lights box over USB (via `scripts/serial-bridge.ps1`), with a built-in simulator. `hardware/` holds the box's code and build guide.
 - `public/js/best-shot.js` scores each burst (eyes open, exposure, sharpness, faces, reaction) using the bundled offline face models in `public/vendor/face-api/`.

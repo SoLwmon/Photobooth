@@ -92,6 +92,7 @@
   }
 
   async function startCamera() {
+    if (typeof demotedNow !== 'undefined' && demotedNow) return; // a newer display window has the webcam
     const token = ++camToken;
     clearTimeout(camRetryTimer);
     stopStream();
@@ -160,14 +161,18 @@
     return sounds.some(x => x.id === s) ? 'file' : 'builtin';
   }
 
+  let scareRetryTimer = 0, scareFails = 0, demotedNow = false;
   async function applyScare() {
     if (!scareDesc) { scareMessage = 'No scare selected.'; return; }
+    if (demotedNow) return;
+    clearTimeout(scareRetryTimer);
     try {
       await renderer.load(scareDesc, scareDesc.profile);
-      scareMessage = renderer.webglError || '';
+      scareMessage = renderer.webglError || ''; scareFails = 0;
     } catch (e) {
-      scareMessage = e.message; console.error(e);
-      logRemote('Scare load failed: ' + e.message);
+      scareMessage = e.message + ' Retrying…'; console.error(e);
+      if (scareFails++ < 3 || scareFails % 10 === 0) logRemote('Scare load failed: ' + e.message);
+      scareRetryTimer = setTimeout(applyScare, Math.min(30000, 3000 * scareFails)); // try again on its own
     }
     $('#sysScare').textContent = scareMessage; $('#sysScare').classList.toggle('on', !!scareMessage);
     reportCamera();
@@ -177,7 +182,8 @@
     const prev = settings;
     settings = p.settings; sounds = p.sounds || [];
     SB.applyTheme(settings); SB.loveParticles($('#love'));
-    if (state.phase === 'idle') $('#attractLine').textContent = SB.themeText('attractLine');
+    if (state.phase === 'idle') $('#attractLine').textContent = SB.themeText('attractLine', 'en') + '\n' + SB.themeText('attractLine', 'zh');
+    else SB.setLang(SB.getLang());
     const prevScare = scareDesc; scareDesc = p.scare;
     audio.setVolume(settings.sound.volume);
     renderer.setAudioOptions({ useVideoAudio: settings.sound.useVideoAudio, stingKind: stingKind() });
@@ -197,9 +203,11 @@
 
   // ------------------------------------------------------------------ UI per phase
   function layerOn(...ids) { for (const el of $$('.layer')) el.classList.toggle('on', ids.includes(el.id)); }
-  function showQuestion(shot, total, prompt) {
-    $('#shotNo').textContent = `Question ${shot} of ${total || 4}`;
+  function showQuestion(question, total, prompt, promptZh) {
+    $('#shotNo').textContent = SB.questionLabel(question, total || 5, !!(settings && settings.flow && settings.flow.linkFirstTwo));
+    // English question, with the Chinese underneath
     $('#promptText').textContent = prompt || '';
+    $('#promptZh').textContent = promptZh || ''; $('#promptZh').hidden = !promptZh;
     const lower = $('#lower');
     lower.classList.remove('counting', 'answering', 'pop'); void lower.offsetWidth; lower.classList.add('pop');
   }
@@ -207,15 +215,29 @@
   function onState(s) {
     const prev = state; state = s;
     document.body.className = document.body.className.replace(/\bphase-\S+/g, '').trim() + ' phase-' + s.phase;
+    // English and Chinese together (a session could still ask for just one)
+    const lang = s.phase === 'idle' ? 'both' : (s.lang || 'both');
+    if (SB.getLang() !== lang || !onState.langSet) { SB.setLang(lang); onState.langSet = true; }
     // The live camera is only shown once Start is pressed (it keeps running hidden so the start is instant).
-    document.body.classList.toggle('cam-off', ['idle', 'warning', 'done'].includes(s.phase));
+    document.body.classList.toggle('cam-off', ['idle', 'intro', 'warning', 'done'].includes(s.phase));
     if (demo) demo.setPose(Math.max(0, (s.shot || 1) - 1));
     switch (s.phase) {
-      case 'idle': layerOn('attract'); $('#attractLine').textContent = SB.themeText('attractLine'); break;
+      case 'idle':
+        layerOn('attract');
+        $('#attractLine').textContent = SB.themeText('attractLine', 'en') + '\n' + SB.themeText('attractLine', 'zh');
+        $('#attractCta').textContent = SB.tr('pressStart', 'both');
+        break;
+      case 'intro': {
+        const ins = SB.instructionsHtml(settings && settings.instructions, lang);
+        $('#introSteps').innerHTML = ins.html;
+        for (const el of $$('#intro .intro-default')) el.hidden = ins.hasHeading; // their own heading replaces the default title
+        $('#introCta').hidden = ins.hasCta;                                     // and their own "tap to start" line replaces ours
+        layerOn('intro'); break;
+      }
       case 'warning': layerOn('attract'); $('#attractLine').textContent = SB.themeText('warningAttract'); break;
       case 'shooting':
         // Between photos (before the next shoot command arrives) keep the upcoming question on screen.
-        if (!busy) { showQuestion(s.shot, s.totalShots, s.prompt); layerOn('lower'); }
+        if (!busy) { showQuestion(s.question || s.shot + 1, s.totalQuestions, s.prompt, s.promptZh); layerOn('lower'); }
         break;
       case 'choose': renderChoose(s, prev.phase !== 'choose'); layerOn('choose'); break;
       case 'composing': layerOn('developing'); break;
@@ -231,16 +253,17 @@
     $('#qrDlBox').hidden = !s.shareUrl;
     // With the internet link up, any phone can open it — no need to join the booth Wi-Fi first.
     const wifi = !s.shareOnline && share && share.wifiSsid && s.shareUrl ? SB.wifiQrText(share) : '';
-    $('#qrNote').textContent = s.shareOnline ? 'Works on mobile data' : '';
+    $('#qrNote').textContent = s.shareOnline ? ' · ' + SB.tr('mobileData') : '';
     $('#qrWifi').innerHTML = wifi ? SB.qrSvg(wifi) : '';
     $('#qrWifiBox').hidden = !wifi;
     $('#qrWifiName').textContent = share && share.wifiSsid ? share.wifiSsid : '';
     $('#qrStep').textContent = wifi ? '2' : '';
+    const strips = s.printCopies * (s.stripsPerPrint || 1), tr = SB.tr;
     const lines = {
-      ask: s.printDefault > 0 ? `How many prints? Choose on the iPad (otherwise we’ll print ${s.printDefault}).` : 'How many prints? Choose on the iPad.',
-      printing: s.printFixed ? `Printing your ${s.printCopies * (s.stripsPerPrint || 1)} photo strips…` : `Printing ${s.printCopies} ${s.printCopies === 1 ? 'copy' : 'copies'}…`,
-      printed: 'Your prints are on the way!',
-      error: 'There was a printing problem — please ask a staff member.',
+      ask: s.printDefault > 0 ? tr('askPrintsDisplayDefault', undefined, { n: s.printDefault }) : tr('askPrintsDisplay'),
+      printing: s.printFixed ? (strips === 1 ? tr('printingStrip1') : tr('printingStrips', undefined, { n: strips })) : (s.printCopies === 1 ? tr('printingCopy1') : tr('printingCopies', undefined, { n: s.printCopies })),
+      printed: tr('printedDisplay'),
+      error: tr('printError'),
     };
     $('#printLine').textContent = lines[s.printStatus] || '';
   }
@@ -432,7 +455,13 @@
       // The session video is recorded at 720p by default: a quarter of the work of 1080p, which keeps the PC
       // free for the jump scare. (Console → Session video → size.)
       const small = R.size !== 'full';
-      let tracks;
+      let tracks, audioTracks = [];
+      if (R.audio) {
+        try {
+          rec.mic = await navigator.mediaDevices.getUserMedia({ audio: R.micId ? { deviceId: { exact: R.micId } } : true, video: false });
+          audioTracks = rec.mic.getAudioTracks();
+        } catch (e) { logRemote('Microphone unavailable for the session video: ' + (e.name || e.message)); }
+      }
       if (camRot()) tracks = uprightVideoTracks(small);
       else {
         const t = video.srcObject.getVideoTracks()[0];
@@ -442,16 +471,12 @@
           tracks = [c];
         } else tracks = [t];
       }
-      if (R.audio) {
-        try {
-          rec.mic = await navigator.mediaDevices.getUserMedia({ audio: R.micId ? { deviceId: { exact: R.micId } } : true, video: false });
-          tracks.push(...rec.mic.getAudioTracks());
-        } catch (e) { logRemote('Microphone unavailable for the session video: ' + (e.name || e.message)); }
-      }
+      tracks.push(...audioTracks);
       // H.264 MP4 plays everywhere (Windows Photos, phones); fall back to WebM (open with Chrome or VLC)
       const type = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,opus', 'video/mp4;codecs=avc1', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
         .find(t => MediaRecorder.isTypeSupported(t));
-      const mr = new MediaRecorder(new MediaStream(tracks), { mimeType: type, videoBitsPerSecond: (R.videoKbps || 4000) * 1000, audioBitsPerSecond: 128000 });
+      // a full picture (keyframe) every second, so skipping / fast-forwarding in a video player doesn't smear the picture
+      const mr = new MediaRecorder(new MediaStream(tracks), { mimeType: type, videoBitsPerSecond: (R.videoKbps || 4000) * 1000, audioBitsPerSecond: 128000, videoKeyFrameIntervalDuration: 1000 });
       rec.mr = mr; rec.sessionId = sessionId; rec.seq = 0; rec.ext = /mp4/.test(type || '') ? 'mp4' : 'webm';
       const sid = sessionId, ext = rec.ext;
       mr.ondataavailable = (e) => {
@@ -465,6 +490,7 @@
         if (rec.mic) { rec.mic.getTracks().forEach(t => t.stop()); rec.mic = null; }
       };
       mr.start(2000);
+      if (rec.rot && rec.rot.go) rec.rot.go(); // the upright picture starts flowing now, together with the sound
     } catch (e) { rec.mr = null; logRemote('Could not start the session video: ' + e.message); }
   }
   /** Watch how smoothly the scare plays for `ms` and tell the console (frame rate, stalls, graphics chip). */
@@ -488,11 +514,29 @@
   function stopRecording() {
     if (rec.mr && rec.mr.state !== 'inactive') { try { rec.mr.requestData(); rec.mr.stop(); } catch (_) {} }
     rec.mr = null;
-    if (rec.rot) { rec.rot.stop(); rec.rot = null; }
+    if (rec.rot) { const r = rec.rot; rec.rot = null; setTimeout(() => r.stop(), 1200); } // let the recorder take the last frames first
     if (rec.clone) { const c = rec.clone; rec.clone = null; setTimeout(() => c.stop(), 3000); }
   }
   /** With a sideways camera the session video is recorded from an upright copy of the picture. */
   function uprightVideoTracks(small) {
+    // Best: turn the frames upright in a background worker, keeping the camera's timestamps
+    // (smooth video, sound in sync, unaffected by how busy this page is). Chrome / Edge / Brave.
+    try {
+      if (window.MediaStreamTrackProcessor && window.MediaStreamTrackGenerator && window.VideoFrame && window.OffscreenCanvas) {
+        const r = camRot(), side = r === 90 || r === 270;
+        const vw = video.videoWidth, vh = video.videoHeight;
+        const k = small ? Math.min(1, 1280 / Math.max(vw, vh)) : 1;
+        const outW = Math.round((side ? vh : vw) * k / 2) * 2, outH = Math.round((side ? vw : vh) * k / 2) * 2;
+        const src = video.srcObject.getVideoTracks()[0].clone();
+        const processor = new MediaStreamTrackProcessor({ track: src });
+        const generator = new MediaStreamTrackGenerator({ kind: 'video' });
+        const worker = new Worker('/js/rotate-worker.js');
+        worker.onmessage = (e) => { if (e.data && e.data.error) logRemote('Session video rotate: ' + e.data.error); };
+        worker.postMessage({ readable: processor.readable, writable: generator.writable, rot: r, outW, outH }, [processor.readable, generator.writable]);
+        rec.rot = { go() { worker.postMessage({ go: true, at: performance.now() }); }, stop() { try { src.stop(); } catch (_) {} try { generator.stop(); } catch (_) {} setTimeout(() => worker.terminate(), 1500); } };
+        return [generator];
+      }
+    } catch (e) { logRemote('Background video rotation unavailable, using the page: ' + e.message); }
     const r = camRot(), side = r === 90 || r === 270, c = document.createElement('canvas');
     const vw = video.videoWidth, vh = video.videoHeight;
     const k = small ? Math.min(1, 1280 / Math.max(vw, vh)) : 1; // 720 × 1280 for a sideways 1080p camera
@@ -563,24 +607,37 @@
     try {
       if (!cameraReady()) throw new Error('The camera isn’t ready (' + camera.message + ').');
       if (cmd.final && !renderer.ready) throw new Error('The scare hasn’t loaded (' + (scareMessage || 'still loading') + ').');
-      if (cmd.shot === 1) { pendingWork = Promise.resolve(); startRecording(cmd.sessionId); }
-      // 1) the question pops up, 2) answer time, 3) countdown, 4) flash + photo burst
-      showQuestion(cmd.shot, cmd.totalShots, cmd.prompt || state.prompt);
+      const question = cmd.question || cmd.shot + 1;
+      if (cmd.shot === 0 || (cmd.shot === 1 && !rec.mr)) { pendingWork = Promise.resolve(); startRecording(cmd.sessionId); }
+      // 1) the question pops up at the top, 2) answer time, 3) countdown (the question goes away), 4) flash + photo burst
+      showQuestion(question, cmd.totalQuestions, cmd.prompt || state.prompt, cmd.promptZh ?? state.promptZh);
       layerOn('lower');
       await wait(700, token); // let the question land before the timer starts
-      await answerTime(t.answerSec || 0, token);
+      const answerSec = cmd.answerSec ?? (t.answerSecs ? t.answerSecs[question - 1] : t.answerSec) ?? 0;
+      const countdownSec = cmd.countdownSec ?? (t.countdownSecs ? t.countdownSecs[question - 1] : t.countdownSec) ?? 3;
+      await answerTime(answerSec, token);
+      if (cmd.noPhoto) {
+        // question 1: just talk, no photo
+        check(token);
+        report({ type: 'shotDone', cmdId: cmd.cmdId, shot: 0 });
+        return;
+      }
       let scareAtMs = 0;
       if (cmd.final) {
         // finish the background best-photo check for photo 3 first, so the scare has the PC to itself
         await Promise.race([pendingWork, sleep(8000)]); check(token);
-        scareAtMs = (t.scareAtMinSec + Math.random() * (t.scareAtMaxSec - t.scareAtMinSec)) * 1000;
+        // on a countdown number (e.g. while “2” shows), or at a random moment in the range
+        const onNum = t.scareOnNumber || 0;
+        scareAtMs = onNum > 0 && onNum <= countdownSec
+          ? (countdownSec - onNum) * 1000 + (t.scareIntoNumberMs ?? 300)
+          : (t.scareAtMinSec + Math.random() * (t.scareAtMaxSec - t.scareAtMinSec)) * 1000;
         const strikeAt = performance.now() + scareAtMs;
-        const interrupted = await countdown(t.countdownSec, token, strikeAt);
+        const interrupted = await countdown(countdownSec, token, strikeAt);
         if (!interrupted) {
           while (performance.now() < strikeAt) { await sleep(Math.min(15, strikeAt - performance.now())); check(token); }
         }
       } else {
-        await countdown(t.countdownSec, token);
+        await countdown(countdownSec, token);
       }
 
       if (!cmd.final) {
@@ -596,7 +653,8 @@
         report({ type: 'shotDone', cmdId: cmd.cmdId, shot: cmd.shot });
         const shot = cmd.shot, sid = cmd.sessionId;
         queueWork(async () => {
-          const pick = await SBBest.pick(frames.map(f => f.bmp));
+          // best moment: right when the countdown reached zero (the shutter), before people relax
+          const pick = await SBBest.pick(frames.map(f => f.bmp), { times: frames.map(f => f.offset), idealMs: pre });
           const order = [pick.best, ...frames.map((_, i) => i).filter(i => i !== pick.best)];
           for (const i of order) {
             const { full, thumb } = await encode(frames[i].bmp, i === pick.best ? 0.92 : 0.85, i === pick.best);
@@ -613,13 +671,14 @@
 
       // ---- final photo: the scare cuts into the countdown; room light off, LED strip red, flash device on
       check(token);
-      snapClear();
       const t0 = performance.now();
       const L = settings.lights || {};
-      // The screen cuts to black for a moment, then the scare is there when it comes back.
-      const blackMs = t.scareBlackoutMs ?? 200, fl = $('#flash');
+      // The screen cuts to black for a moment, then the scare is there when it comes back (0 = no black:
+      // the countdown number stays up until the scare's first frame is ready underneath it, then it's gone).
+      const blackMs = t.scareBlackoutMs ?? 0, fl = $('#flash');
+      if (blackMs > 0) snapClear();
       if (blackMs > 0) { fl.classList.remove('go', 'shutter'); fl.classList.add('black', 'cut', 'hold'); }
-      lightCue('scare', { ms: Math.round(blackMs + t.burstDurationSec * 1000 + (L.scareFlashExtraMs ?? 400)) });
+      lightCue('scare', { ms: Math.round(blackMs + (t.burstStartMs ?? 300) + t.burstDurationSec * 1000 + (L.scareFlashExtraMs ?? 400)) });
       // the scare starts loading at the same moment the screen goes black, so the black only lasts `blackMs`
       const shown = renderer.show();
       if (blackMs > 0) await sleep(blackMs);
@@ -628,13 +687,18 @@
         fl.classList.remove('hold'); setTimeout(() => fl.classList.remove('cut'), 150);
         renderer._showStart = performance.now(); // entrance animation (lunge…) starts as the black lifts
         await new Promise(r => requestAnimationFrame(r));
+      } else {
+        snapClear(); // the countdown vanishes in the same frame the scare is there
+        renderer._showStart = performance.now();
+        await new Promise(r => requestAnimationFrame(r));
       }
       const visibleAt = performance.now();
       measureScare(Math.min(2500, t.burstDurationSec * 1000), false);
       if (demo) demo.scare();
       // Only grab raw frames while the scare plays (turning them upright waits until it's over), so nothing
       // competes with the scare video for the graphics card.
-      const frames = await captureBurst(t.burstCount, t.burstDurationSec * 1000, visibleAt, token, true);
+      // the photos start a moment after the scare appears (people need ~0.3 s to react) and run through the scare
+      const frames = await captureBurst(t.burstCount, t.burstDurationSec * 1000, visibleAt + (t.burstStartMs ?? 300), token, true);
       // the last picture is taken: stop the session video, put the lights back to normal
       stopRecording();
       setTimeout(() => lightCue('session'), L.revertDelayMs ?? 300);
@@ -753,7 +817,11 @@
       case 'reloadCamera': startCamera(); break;
       case 'reloadDisplay': location.reload(); break;
       case 'demoted':
+        // a newer display window took over: release the webcam so the new window can use it
         runToken++; busy = true; renderer.hide(true);
+        demotedNow = true; clearTimeout(camRetryTimer); clearTimeout(scareRetryTimer); camToken++;
+        try { stopRecording(); } catch (_) {}
+        try { stopStream(); video.srcObject = null; } catch (_) {}
         $('#sysDemoted').classList.add('on');
         break;
     }

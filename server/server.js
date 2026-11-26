@@ -51,6 +51,7 @@ const BUILTIN_SCARES = [
   { id: 'builtin/pale-lady.svg', name: 'The Pale Lady (built-in, transparent image)', url: '/assets/scares/pale-lady.svg', kind: 'image', builtin: true },
   { id: 'builtin/pale-lady-greenscreen.mp4', name: 'Pale Lady lunge (built-in green-screen MP4 — chroma key test)', url: '/assets/scares/pale-lady-greenscreen.mp4', kind: 'video', builtin: true },
   { id: 'builtin/pale-lady-alpha.webm', name: 'Pale Lady lunge (built-in transparent WebM)', url: '/assets/scares/pale-lady-alpha.webm', kind: 'video', builtin: true },
+  { id: 'builtin/till-death-scare.mp4', name: 'Till Death Do Us Part scare (the booth’s own clip)', url: '/assets/scares/till-death-scare.mp4', kind: 'video', builtin: true },
 ];
 
 function defaultProfile(id) {
@@ -77,6 +78,27 @@ const THEME_PRESETS = {
     ],
     title: 'Till Death Do Us Part',
     footer: 'Love you to death ♥',
+    // five questions: the first is a warm-up with no photo, the next four each end in a photo (the last one: the scare)
+    questions: {
+      en: [
+        'First, tell us your names — and how did you two meet?',
+        'Who said “I love you” first? Tell us the story!',
+        'What was your very first date?',
+        'What’s one little thing your partner does that you adore?',
+        'Do you promise to love each other… till death do you part?',
+      ],
+      zh: [
+        '先来介绍一下你们的名字——你们是怎么认识的？',
+        '谁先说“我爱你”的？跟我们说说当时的故事吧！',
+        '你们第一次约会是去哪里？',
+        '对方做的哪一件小事最让你心动？',
+        '你们愿意相爱一生……直到死亡将你们分开吗？',
+      ],
+    },
+    instructions: {
+      en: '# Welcome to the Couple’s Photo Booth!\nTo get the best out of your session, follow these quick steps:\n1. You’ll see 5 relationship questions pop up on screen. Answer them out loud to test your chemistry and see who really knows who best!\n2. After each question, look up at the camera above. A 3-2-1 countdown will begin before each snap.\n3. Once your final photo is taken, head outside to the print table to pick up your complimentary photo strip!\n! ANSWER OUT LOUD!\n[ TAP TO START ]',
+      zh: '# 欢迎来到情侣拍照亭！\n为了让你们玩得尽兴，请按照以下简单步骤：\n1. 屏幕上会出现 5 个关于你们感情的问题。请大声回答，测试你们的默契，看看谁才是最懂对方的人！\n2. 每个问题之后，请抬头看上方的相机。每次拍照前都会有 3-2-1 倒数。\n3. 拍完最后一张照片后，请到外面的打印台领取你们的免费照片条！\n! 大声回答！\n[ 点击开始 ]',
+    },
   },
   horror: {
     prompts: [
@@ -87,6 +109,26 @@ const THEME_PRESETS = {
     ],
     title: 'ScareBooth',
     footer: 'I survived the ScareBooth',
+    questions: {
+      en: [
+        'Introduce yourselves — who are today’s brave souls?',
+        'What is your biggest fear?',
+        'Who would survive longer in a horror movie — and why?',
+        'Who screams louder: you or your partner?',
+        'Do you promise to stay together… no matter what happens next?',
+      ],
+      zh: [
+        '先自我介绍一下——今天的勇士是谁？',
+        '你最害怕的是什么？',
+        '在恐怖片里，谁能活得更久？为什么？',
+        '谁的尖叫声更大：你还是你的另一半？',
+        '无论接下来发生什么，你们都愿意不离不弃吗？',
+      ],
+    },
+    instructions: {
+      en: 'Stand together in front of the screen and look at it.\nFive questions will appear at the top of the screen — answer each one out loud.\nAfter each question from the second one, a countdown starts: get ready to pose!\nWe take four photos in total. Your photo strip prints for you, and you can download it with the QR code.',
+      zh: '一起站在屏幕前，看着大屏幕。\n屏幕上方会出现五个问题，请大声回答。\n从第二个问题开始，回答后会有倒数——准备好摆姿势！\n一共拍四张照片。照片条会自动打印，也可以扫描二维码下载。',
+    },
   },
 };
 // Earlier versions used pose prompts; they're upgraded to the question presets if unchanged.
@@ -98,34 +140,51 @@ function applyThemePresets(target, fromTheme, toTheme) {
   const from = THEME_PRESETS[fromTheme], to = THEME_PRESETS[toTheme];
   if (!from || !to || fromTheme === toTheme) return;
   target.prompts = (target.prompts || []).map((p, i) => (p === from.prompts[i] ? to.prompts[i] : p));
+  if (target.questions) for (const lang of ['en', 'zh']) {
+    if (Array.isArray(target.questions[lang])) target.questions[lang] = target.questions[lang].map((q, i) => (q === from.questions[lang][i] ? to.questions[lang][i] : q));
+  }
+  if (target.instructions) for (const lang of ['en', 'zh']) {
+    if (target.instructions[lang] === from.instructions[lang]) target.instructions[lang] = to.instructions[lang];
+  }
   if (target.strip.title === from.title) target.strip.title = to.title;
   if (target.strip.footer === from.footer) target.strip.footer = to.footer;
 }
 
 const DEFAULT_SETTINGS = {
   version: 1,
-  camera: { deviceId: '', label: '', resolution: '1080p', mirrorPreview: true, mirrorSaved: false, demoMode: false, fit: 'cover', portraitLayout: 'window', rotation: 0 },
+  camera: { deviceId: '', label: '', resolution: '1080p', mirrorPreview: true, mirrorSaved: false, demoMode: false, fit: 'cover', portraitLayout: 'window', rotation: 90 },
   sound: { volume: 0.85, useVideoAudio: true, sting: 'builtin' },
   theme: { name: 'romance' },
-  prompts: THEME_PRESETS.romance.prompts.slice(),
-  timing: {
-    answerSec: 6, countdownSec: 3,
-    shotBurstCount: 8, preFlashMs: 250, flashMs: 700, postFlashMs: 300, // photos 1–3: frames before/during/after the screen flash
-    scareAtMinSec: 1.2, scareAtMaxSec: 2.6, scareBlackoutMs: 200, // final photo: scare strikes this many seconds into its countdown (random in range)
-    burstCount: 6, burstDurationSec: 2.5, chooseTimeoutSec: 45,
-    shutterFlash: true, flashColor: 'black', doneTimeoutSec: 25, inactivityTimeoutSec: 180,
+  // the booth's own questions (saved from the event setup, v12)
+  questions: {
+    en: ["How long have you been together?", "When is your anniversary?", "What was your last argument about?", "Could you forgive your partner if they cheated?", "Will you always love the person standing beside you?"],
+    zh: ["你们在一起多久了？", "你们的纪念日是几月几号？", "你们上一次吵架是因为什么？", "如果你的另一半出轨了，你会原谅他/她吗？", "你会一直爱着站在你身边的这个人吗？"],
   },
-  flow: { chooseOnIpad: false, showWarning: false },
+  instructions: { ...THEME_PRESETS.romance.instructions },
+  timing: {
+    answerSec: 6, countdownSec: 3, // fallbacks; each question has its own time below
+    answerSecs: [8, 6, 6, 15, 15], countdownSecs: [3, 3, 3, 3, 3], // per question (5): time to answer, then countdown (none on question 1)
+    introTimeoutSec: 90, // instructions screen: back to the start if nobody presses Start
+    shotBurstCount: 8, preFlashMs: 250, flashMs: 700, postFlashMs: 300, // photos 1–3: frames before/during/after the screen flash
+    scareAtMinSec: 1.2, scareAtMaxSec: 2.6, scareBlackoutMs: 0, // final photo: scare strikes this many seconds into its countdown (random in range)
+    scareOnNumber: 2, scareIntoNumberMs: 300, // …or on a countdown number: 2 = while “2” shows (0 = use the random range)
+    burstCount: 10, burstDurationSec: 3, burstStartMs: 300, chooseTimeoutSec: 45, // scare photos: start 0.3 s after the scare appears (reactions take a moment)
+    shutterFlash: true, flashColor: 'black', doneTimeoutSec: 120, inactivityTimeoutSec: 180,
+  },
+  flow: { chooseOnIpad: false, showWarning: false, linkFirstTwo: true }, // linkFirstTwo: questions 1 and 2 are Part 1 and Part 2 of one question
   record: { enabled: true, audio: true, micId: '', micLabel: '', videoKbps: 4000, size: '720p', keepCandidates: true },
   lights: {
-    enabled: false, port: 'auto', ledCount: 60, stripBrightness: 180, roomLevel: 255, flashLevel: 255,
+    enabled: true, port: 'auto', ledCount: 60, stripBrightness: 180, roomLevel: 255, flashLevel: 255, relayMode: 'room', relayInvert: true,
     idleColor: '#ff4f8b', sessionColor: '#ffb3c9', scareColor: '#ff0000',
-    flashOnPhotos: false, scareFlashExtraMs: 400, revertDelayMs: 300,
+    neonIdle: 'white', neonSession: 'white', neonScare: 'red', neonInvR: true, neonInvG: false, neonInvB: true, flashInvert: false, // RGB neon on relays (pins 7/4/8)
+    flashMode: 'steady', flashOnPhotos: false, scareFlashExtraMs: 400, revertDelayMs: 300, scareFlashDelayMs: 1500,
   },
-  wiz: { enabled: false, bulbs: '', brightness: 80, idleColor: '#ff4f8b', sessionColor: '#ffc9a8', scareColor: '#ff0000' },
+  wiz: { enabled: true, bulbs: '', brightness: 80, idleColor: '#ff4f8b', sessionColor: '#ffc9a8', scareColor: '#ff0000',
+    idleMode: 'white', idleTemp: 6500, sessionMode: 'white', sessionTemp: 6500, scareBrightness: 100 }, // 'white' = the bulb's own white LEDs (no purple tint)
   share: { enabled: true, mode: 'auto', customUrl: '', host: '', wifiSsid: '', wifiPassword: '', wifiSecurity: 'WPA' },
-  print: { enabled: false, askGuests: false, maxCopies: 4, layout: '4x6-double', stripsPerPrint: 2, timeoutCopies: 1, method: 'direct', printerName: '' },
-  scares: { active: 'builtin/pale-lady-alpha.webm', profiles: {} },
+  print: { enabled: false, askGuests: false, maxCopies: 4, layout: '4x6-double', stripsPerPrint: 2, timeoutCopies: 1, method: 'direct', printerName: '',
+    offsetXmm: 0, offsetYmm: 0, scalePct: 100 }, // print position fine-tuning: + moves right / down (mm); size in %
+  scares: { active: 'builtin/till-death-scare.mp4', profiles: { 'builtin/till-death-scare.mp4': {"placement": {"x": 0.498, "y": 0.501, "scale": 1.022, "flip": false}, "chroma": {"enabled": false, "color": "#00ff00", "similarity": 0.3, "smoothness": 0.1, "spill": 0.55}, "edgeFeather": 0, "entrance": "none", "holdSec": 2.6, "fadeOutMs": 400, "maxVideoSec": 8} } },
   strip: { title: THEME_PRESETS.romance.title, footer: THEME_PRESETS.romance.footer, showDate: true, bottomLogo: true, style: 'template', jpegQuality: 0.92 },
   warning: {
     text: 'This booth contains sudden frightening images and loud sounds. It is not recommended for anyone with heart conditions, anxiety, or sensitivity to sudden noise or startling visuals. Photos are stored on this computer only.',
@@ -176,7 +235,7 @@ function sanitizeSettings(s) {
   const m = deepMerge(DEFAULT_SETTINGS, s || {});
   const t = m.timing;
   const out = {
-    version: 10,
+    version: 17,
     theme: { name: m.theme.name === 'horror' ? 'horror' : 'romance' },
     camera: {
       deviceId: str(m.camera.deviceId, 300), label: str(m.camera.label, 300),
@@ -190,7 +249,19 @@ function sanitizeSettings(s) {
       volume: clamp(m.sound.volume, 0, 1, 0.85), useVideoAudio: bool(m.sound.useVideoAudio, true),
       sting: str(m.sound.sting, 300, 'builtin') || 'builtin',
     },
-    prompts: [0, 1, 2, 3].map(i => str((m.prompts || [])[i], 200, DEFAULT_SETTINGS.prompts[i])),
+    // five questions in English and Chinese; older settings had four English ones (now questions 2–5)
+    questions: (() => {
+      const q = m.questions || {}, old = Array.isArray(m.prompts) && !(s && s.questions) ? m.prompts : null;
+      const en = old ? [DEFAULT_SETTINGS.questions.en[0], ...old] : q.en || [];
+      return {
+        en: [0, 1, 2, 3, 4].map(i => str(en[i], 240, DEFAULT_SETTINGS.questions.en[i])),
+        zh: [0, 1, 2, 3, 4].map(i => str((q.zh || [])[i], 240, DEFAULT_SETTINGS.questions.zh[i])),
+      };
+    })(),
+    instructions: {
+      en: str((m.instructions || {}).en, 1200, DEFAULT_SETTINGS.instructions.en),
+      zh: str((m.instructions || {}).zh, 1200, DEFAULT_SETTINGS.instructions.zh),
+    },
     timing: {
       poseLeadSec: clamp(t.poseLeadSec, 0, 15, 3),
       answerSec: clamp(t.answerSec, 0, 60, 6),
@@ -199,18 +270,25 @@ function sanitizeSettings(s) {
       flashMs: Math.round(clamp(t.flashMs, 100, 3000, 700)),
       postFlashMs: Math.round(clamp(t.postFlashMs, 0, 2000, 300)),
       countdownSec: Math.round(clamp(t.countdownSec, 1, 10, 3)),
+      // per question; older settings without them take the single answer/countdown time for all four
+      // per question (5). Older settings had 4 (the photo questions): they become questions 2–5.
+      answerSecs: (() => { const a = t.answerSecs || []; const v = a.length === 4 ? [8, ...a] : a; return [0, 1, 2, 3, 4].map(i => clamp(v[i], 0, 60, i ? clamp(t.answerSec, 0, 60, 6) : 8)); })(),
+      countdownSecs: (() => { const a = t.countdownSecs || []; const v = a.length === 4 ? [3, ...a] : a; return [0, 1, 2, 3, 4].map(i => Math.round(clamp(v[i], 1, 10, Math.round(clamp(t.countdownSec, 1, 10, 3))))); })(),
+      introTimeoutSec: Math.round(clamp(t.introTimeoutSec, 15, 600, 90)),
       scareAtMinSec: clamp(t.scareAtMinSec, 0, 20, 1.2),
       scareAtMaxSec: clamp(t.scareAtMaxSec, 0, 20, 2.6),
-      scareBlackoutMs: clamp(t.scareBlackoutMs, 0, 1500, 200),
+      scareBlackoutMs: clamp(t.scareBlackoutMs, 0, 1500, 0),
+      scareOnNumber: Math.round(clamp(t.scareOnNumber, 0, 10, 2)), scareIntoNumberMs: Math.round(clamp(t.scareIntoNumberMs, 0, 999, 300)),
       burstCount: Math.round(clamp(t.burstCount, 2, 40, 6)),
       chooseTimeoutSec: Math.round(clamp(t.chooseTimeoutSec, 10, 600, 45)),
-      burstDurationSec: clamp(t.burstDurationSec, 0.5, 10, 2.5),
+      burstDurationSec: clamp(t.burstDurationSec, 0.5, 10, 3),
+      burstStartMs: Math.round(clamp(t.burstStartMs, 0, 3000, 300)),
       shutterFlash: bool(t.shutterFlash, true),
       flashColor: t.flashColor === 'white' ? 'white' : 'black',
       doneTimeoutSec: Math.round(clamp(t.doneTimeoutSec, 5, 1800, 25)),
       inactivityTimeoutSec: Math.round(clamp(t.inactivityTimeoutSec, 30, 3600, 180)),
     },
-    flow: { chooseOnIpad: bool(m.flow.chooseOnIpad, false), showWarning: bool(m.flow.showWarning, false) },
+    flow: { chooseOnIpad: bool(m.flow.chooseOnIpad, false), showWarning: bool(m.flow.showWarning, false), linkFirstTwo: bool(m.flow.linkFirstTwo, true) },
     record: {
       enabled: bool(m.record.enabled, true), audio: bool(m.record.audio, true),
       micId: str(m.record.micId, 300), micLabel: str(m.record.micLabel, 300),
@@ -222,8 +300,12 @@ function sanitizeSettings(s) {
         enabled: bool(L.enabled, false), port: /^(auto|simulator|COM\d{1,3})$/i.test(L.port || '') ? L.port : 'auto',
         ledCount: Math.round(clamp(L.ledCount, 1, 600, 60)), stripBrightness: Math.round(clamp(L.stripBrightness, 0, 255, 180)),
         roomLevel: Math.round(clamp(L.roomLevel, 0, 255, 255)), flashLevel: Math.round(clamp(L.flashLevel, 0, 255, 255)),
+        relayMode: L.relayMode === 'scare' ? 'scare' : 'room', relayInvert: bool(L.relayInvert, false),
         idleColor: col(L.idleColor, '#ff4f8b'), sessionColor: col(L.sessionColor, '#ffb3c9'), scareColor: col(L.scareColor, '#ff0000'),
-        flashOnPhotos: bool(L.flashOnPhotos, false), scareFlashExtraMs: Math.round(clamp(L.scareFlashExtraMs, 0, 5000, 400)),
+        ...(() => { const ok = ['off', 'red', 'green', 'blue', 'yellow', 'cyan', 'magenta', 'white']; const c = (v, d) => (ok.includes(v) ? v : d);
+          return { neonIdle: c(L.neonIdle, 'white'), neonSession: c(L.neonSession, 'white'), neonScare: c(L.neonScare, 'red'),
+            neonInvR: bool(L.neonInvR, true), neonInvG: bool(L.neonInvG, false), neonInvB: bool(L.neonInvB, true), flashInvert: bool(L.flashInvert, false) }; })(),
+        flashMode: L.flashMode === 'flash' ? 'flash' : 'steady', flashOnPhotos: bool(L.flashOnPhotos, false), scareFlashExtraMs: Math.round(clamp(L.scareFlashExtraMs, 0, 5000, 400)), scareFlashDelayMs: Math.round(clamp(L.scareFlashDelayMs, 0, 5000, 1500)),
         revertDelayMs: Math.round(clamp(L.revertDelayMs, 0, 10000, 300)),
       };
     })(),
@@ -233,6 +315,9 @@ function sanitizeSettings(s) {
         enabled: bool(W.enabled, false), bulbs: String(W.bulbs || '').replace(/[^\d., ]/g, '').slice(0, 200),
         brightness: Math.round(clamp(W.brightness, 10, 100, 80)),
         idleColor: col(W.idleColor, '#ff4f8b'), sessionColor: col(W.sessionColor, '#ffc9a8'), scareColor: col(W.scareColor, '#ff0000'),
+        idleMode: W.idleMode === 'color' ? 'color' : 'white', sessionMode: W.sessionMode === 'color' ? 'color' : 'white',
+        scareBrightness: Math.round(clamp(W.scareBrightness, 10, 100, 100)),
+        idleTemp: Math.round(clamp(W.idleTemp, 2200, 6500, 3500) / 100) * 100, sessionTemp: Math.round(clamp(W.sessionTemp, 2200, 6500, 2700) / 100) * 100,
       };
     })(),
     share: {
@@ -251,8 +336,10 @@ function sanitizeSettings(s) {
       timeoutCopies: Math.round(clamp(m.print.timeoutCopies, 0, 10, 1)),
       method: m.print.method === 'browser' ? 'browser' : 'direct',
       printerName: str(m.print.printerName, 200),
+      offsetXmm: Math.round(clamp(m.print.offsetXmm, -15, 15, 0) * 2) / 2, offsetYmm: Math.round(clamp(m.print.offsetYmm, -15, 15, 0) * 2) / 2,
+      scalePct: Math.round(clamp(m.print.scalePct, 85, 110, 100) * 2) / 2,
     },
-    scares: { active: str(m.scares.active, 300, 'builtin/pale-lady-alpha.webm'), profiles: {} },
+    scares: { active: str(m.scares.active, 300, 'builtin/till-death-scare.mp4'), profiles: {} },
     strip: {
       title: str(m.strip.title, 40, 'Till Death Do Us Part'), footer: str(m.strip.footer, 80, ''),
       showDate: bool(m.strip.showDate, true), bottomLogo: bool(m.strip.bottomLogo, true), style: ['template', 'theme', 'romance', 'dark'].includes(m.strip.style) ? m.strip.style : 'template', jpegQuality: clamp(m.strip.jpegQuality, 0.6, 1, 0.92),
@@ -310,6 +397,39 @@ try {
   if (!raw.version || raw.version < 10) {
     // the rose-stained "Till Death Do Us Part" strip design
     raw.strip = raw.strip || {}; raw.strip.style = 'template';
+  }
+  if ((raw.version || 0) < 17) {
+    // the booth's 1-channel green relay switches on with HIGH (the 2-channel red/blue board with LOW)
+    raw.lights = raw.lights || {}; raw.lights.neonInvG = false;
+  }
+  if ((raw.version || 0) < 16) {
+    // the COB light is now a steady light (always on), not a flash
+    raw.lights = raw.lights || {}; raw.lights.flashMode = 'steady';
+  }
+  if ((raw.version || 0) < 15) {
+    // scare photos: 10 over 3 s, starting 0.3 s after the scare appears, so they catch the reaction
+    raw.timing = raw.timing || {};
+    if (!raw.timing.burstCount || raw.timing.burstCount <= 6) raw.timing.burstCount = 10;
+    if (!raw.timing.burstDurationSec || raw.timing.burstDurationSec <= 2.5) raw.timing.burstDurationSec = 3;
+    raw.timing.burstStartMs = 300;
+  }
+  if ((raw.version || 0) < 14 && raw.instructions) {
+    // new instructions text, unless the operator had already written their own
+    const oldEn = /^Stand together in front of the screen and look at it\./, oldZh = /^(两人)?一起站在屏幕前/;
+    if (!raw.instructions.en || oldEn.test(raw.instructions.en)) raw.instructions.en = THEME_PRESETS.romance.instructions.en;
+    if (!raw.instructions.zh || oldZh.test(raw.instructions.zh)) raw.instructions.zh = THEME_PRESETS.romance.instructions.zh;
+  }
+  if ((raw.version || 0) < 13) {
+    // scare: no black screen, and it strikes while the countdown shows “2”
+    raw.timing = raw.timing || {}; raw.timing.scareBlackoutMs = 0; raw.timing.scareOnNumber = 2;
+  }
+  if (raw.version === 11 || (raw.version || 0) < 12) {
+    // idle: light warm white
+    raw.wiz = raw.wiz || {}; raw.wiz.idleMode = 'white'; raw.wiz.idleTemp = 3500;
+  }
+  if (!raw.version || raw.version < 11) {
+    // WiZ: warm white from the bulb's white LEDs while waiting and during photos (RGB white looked purple)
+    raw.wiz = raw.wiz || {}; raw.wiz.idleMode = 'white'; raw.wiz.sessionMode = 'white';
   }
   settings = sanitizeSettings(raw);
   log('Loaded settings from', SETTINGS_FILE);
@@ -389,6 +509,18 @@ function statusPayload() {
   return { clients: counts, displayOnline: displayOnline(), camera: cameraStatus, urls: lanUrls(), tunnel: tunnelInfo(), lights: lights.info(), wiz: wiz.info(), shareHost: shareHost(), prints: printCounter.total || 0, phase: state.phase, sessionId: state.sessionId, lastScarePerf };
 }
 function broadcastStatus() { broadcast('status', statusPayload(), ['admin']); }
+// A fingerprint of the web pages' code: open pages reload themselves when the program is updated.
+const BUILD_ID = (() => {
+  let h = 0;
+  const walk = (dir) => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, f.name);
+    if (f.isDirectory()) { if (!['vendor', 'fonts', 'assets'].includes(f.name)) walk(p); }
+    else if (/\.(js|html|css)$/.test(f.name)) { const st = fs.statSync(p); for (const c of `${f.name}:${st.size}:${Math.round(st.mtimeMs)}`) h = (h * 31 + c.charCodeAt(0)) | 0; }
+  } };
+  try { walk(path.join(ROOT, 'public')); } catch (_) {}
+  return (h >>> 0).toString(36);
+})();
+
 function settingsPayload() {
   return { settings, scare: activeScare(), scares: listScares(), sounds: listSounds() };
 }
@@ -400,8 +532,10 @@ setInterval(() => { for (const c of clients.values()) { try { c.res.write(': pin
 // Session state machine
 // ---------------------------------------------------------------------------
 const state = {
-  phase: 'idle',          // idle | warning | pose | shooting | choose | composing | done
+  phase: 'idle',          // idle | intro | warning | shooting | choose | composing | done
   sessionId: null, shot: 0, prompt: '', message: '',
+  lang: 'both',           // guest-facing language: 'both' (English + Chinese together, the default) | 'en' | 'zh'
+  question: 0,            // 1–5 on screen; question 1 has no photo, questions 2–5 are photos 1–4
   reactions: [], previewIndex: -1, selected: -1, stripUrl: null, photos: [],
   shareToken: null, printStatus: 'off', printCopies: 0, printAuto: false,
   pendingCmd: null, updatedAt: Date.now(),
@@ -456,6 +590,7 @@ let watchdog = null, inactivityTimer = null, doneTimer = null, nextShotTimer = n
 function publicState() {
   return {
     phase: state.phase, sessionId: state.sessionId, shot: state.shot, totalShots: 4, prompt: state.prompt,
+    lang: state.lang, question: state.question, totalQuestions: 5, promptZh: state.promptZh || '',
     message: state.message, reactions: state.reactions, previewIndex: state.previewIndex, selected: state.selected,
     stripUrl: state.stripUrl, photos: state.photos, displayOnline: displayOnline(), cameraOk: cameraStatus.ok,
     shareUrl: settings.share.enabled && state.stripUrl ? shareUrlFor(state.shareToken) : null,
@@ -508,6 +643,13 @@ function armTimers() {
       startCompose();
     }, settings.timing.chooseTimeoutSec * 1000);
   }
+  if (state.phase === 'intro') {
+    inactivityTimer = setTimeout(() => {
+      if (state.phase !== 'intro') return;
+      log('Nobody pressed Start on the instructions screen — back to the start');
+      resetToIdle('');
+    }, settings.timing.introTimeoutSec * 1000);
+  }
   if (state.phase === 'warning') {
     inactivityTimer = setTimeout(() => {
       log('Session', state.sessionId || '-', 'timed out from inactivity in phase', state.phase);
@@ -531,7 +673,7 @@ function resetToIdle(message = '') {
   nextShotTimer = clearTimer(nextShotTimer);
   if (state.pendingCmd) sendToDisplay({ cmd: 'abort', cmdId: state.pendingCmd.cmdId });
   if (state.sessionId) writeSessionMeta({ endedAt: new Date().toISOString(), completed: !!state.stripUrl });
-  setState({ phase: 'idle', sessionId: null, shot: 0, prompt: '', message, reactions: [], previewIndex: -1, selected: -1, stripUrl: null, photos: [], shareToken: null, printStatus: 'off', printCopies: 0, printAuto: false, pendingCmd: null });
+  setState({ phase: 'idle', sessionId: null, shot: 0, question: 0, prompt: '', promptZh: '', message, reactions: [], previewIndex: -1, selected: -1, stripUrl: null, photos: [], shareToken: null, printStatus: 'off', printCopies: 0, printAuto: false, pendingCmd: null });
 }
 
 function issueCommand(cmd, timeoutMs, onTimeout) {
@@ -573,15 +715,21 @@ function shotFailed(reason) {
   }
 }
 
-/** Sessions run automatically: question + countdown on the main display for each photo, scare on photo 4. */
+/**
+ * Sessions run automatically on the main display. Five questions: question 1 (shot 0) is answered with no photo;
+ * questions 2–5 each end with a countdown and a photo (shots 1–4), and the scare strikes on shot 4.
+ */
 function startShot(shot) {
   nextShotTimer = clearTimer(nextShotTimer);
   const t = settings.timing;
-  const final = shot === 4;
-  const prompt = settings.prompts[shot - 1];
-  const timeout = (1 + t.answerSec + Math.max(t.countdownSec, final ? t.scareAtMaxSec : 0) + 4 + (t.preFlashMs + t.flashMs + t.postFlashMs) / 1000 + (final ? t.burstDurationSec + 40 : 0) + 20) * 1000;
-  setState({ phase: 'shooting', shot, prompt, message: '' });
-  const cmdId = issueCommand({ cmd: 'shoot', shot, final, prompt, totalShots: 4 }, timeout, () => shotFailed('display did not respond in time'));
+  const final = shot === 4, noPhoto = shot === 0, question = shot + 1;
+  // English, with the Chinese shown underneath (or one language if a session asked for just one)
+  const prompt = (settings.questions[state.lang === 'zh' ? 'zh' : 'en'] || settings.questions.en)[question - 1];
+  const promptZh = state.lang === 'both' ? settings.questions.zh[question - 1] : '';
+  const answerSec = t.answerSecs[question - 1], countdownSec = t.countdownSecs[question - 1];
+  const timeout = (1 + answerSec + (noPhoto ? 0 : Math.max(countdownSec, final ? t.scareAtMaxSec : 0) + 4 + (t.preFlashMs + t.flashMs + t.postFlashMs) / 1000) + (final ? t.burstDurationSec + 40 : 0) + 20) * 1000;
+  setState({ phase: 'shooting', shot, question, prompt, promptZh, message: '' });
+  const cmdId = issueCommand({ cmd: 'shoot', shot, question, totalQuestions: 5, noPhoto, final, prompt, promptZh, lang: state.lang, totalShots: 4, answerSec, countdownSec }, timeout, () => shotFailed('display did not respond in time'));
   if (!cmdId) failSession('The booth screen isn’t connected. Please ask a staff member for help.');
 }
 
@@ -652,7 +800,9 @@ function perSheet(layout) { return layout === '4x6-double' && settings.print.str
 function directPrint(imagePath, copies, layout, jobName) {
   const sheets = Math.ceil(copies / perSheet(layout));
   const job = async () => {
-    const out = await runPowerShell('print-strip.ps1', ['-Image', imagePath, '-Printer', settings.print.printerName || '', '-Layout', layout, '-Sheets', String(sheets), '-JobName', jobName || 'ScareBooth'], 60000 + sheets * 20000);
+    const P = settings.print;
+    const out = await runPowerShell('print-strip.ps1', ['-Image', imagePath, '-Printer', P.printerName || '', '-Layout', layout, '-Sheets', String(sheets), '-JobName', jobName || 'ScareBooth',
+      '-OffsetXmm', String(P.offsetXmm || 0), '-OffsetYmm', String(P.offsetYmm || 0), '-ScalePct', String(P.scalePct || 100)], 60000 + sheets * 20000);
     if (!/^OK/m.test(out)) throw new Error((out.match(/ERROR: (.*)/) || [])[1] || out || 'Printing failed');
     log('Printed', sheets, 'sheet(s) on', out.replace(/^OK\s*/, ''));
     return sheets;
@@ -677,9 +827,21 @@ function updateMetaFor(sid, extra) {
 function handleControl(body) {
   const a = body.action;
   switch (a) {
-    case 'begin':
+    case 'begin': {
+      // the guests picked a language on the iPad: show the instructions in it, then wait for Start
       if (state.phase === 'done') resetToIdle('');
+      if (state.phase === 'intro') { broadcast('state', publicState()); return { ok: true }; } // pressed twice: already on the instructions
       if (state.phase !== 'idle') return { ok: false, error: 'A session is already in progress.' };
+      if (!displayOnline()) return { ok: false, error: 'The booth screen isn’t connected yet. Please ask a staff member.' };
+      setState({ phase: 'intro', lang: ['en', 'zh'].includes(body.lang) ? body.lang : 'both', message: '' });
+      return { ok: true };
+    }
+    case 'back':
+      if (state.phase !== 'intro') return { ok: false, error: 'Not on the instructions screen.' };
+      resetToIdle('');
+      return { ok: true };
+    case 'start':
+      if (state.phase !== 'intro') return { ok: false, error: 'Not on the instructions screen.' };
       if (!displayOnline()) return { ok: false, error: 'The booth screen isn’t connected yet. Please ask a staff member.' };
       if (settings.flow.showWarning) { setState({ phase: 'warning', message: '' }); return { ok: true }; }
       state.phase = 'warning'; // straight through to the first question, no warning screen
@@ -697,9 +859,9 @@ function handleControl(body) {
       state.shareToken = newShareToken(); state.printStatus = 'off'; state.printCopies = 0;
       shareTokens.set(state.shareToken, id);
       retryCount = 0;
-      writeSessionMeta({ startedAt: new Date().toISOString(), prompts: settings.prompts, warningAccepted: true, shareToken: state.shareToken });
-      log('Session started', id);
-      startShot(1);
+      writeSessionMeta({ startedAt: new Date().toISOString(), lang: state.lang, questions: state.lang === 'both' ? settings.questions : settings.questions[state.lang], warningAccepted: true, shareToken: state.shareToken });
+      log('Session started', id, 'language', state.lang);
+      startShot(0);
       return { ok: true };
     }
     case 'preview': {
@@ -793,6 +955,12 @@ function handleDisplayReport(body) {
   watchdog = clearTimer(watchdog);
   state.pendingCmd = null;
 
+  if (r.type === 'shotDone' && state.shot === 0) {
+    // question 1 answered (no photo): on to question 2 and the first photo
+    retryCount = 0;
+    nextShotTimer = setTimeout(() => startShot(1), 600);
+    return { ok: true };
+  }
   if (r.type === 'shotDone') {
     const shot = state.shot;
     const photos = state.photos.slice(); photos[shot - 1] = sessionUrl(state.sessionId, `photo${shot}.jpg`);
@@ -985,7 +1153,7 @@ async function route(req, res) {
       primaryDisplay = id;
       log('Display connected', req.socket.remoteAddress);
     } else log(role, 'connected', req.socket.remoteAddress);
-    send(res, 'hello', { id, role });
+    send(res, 'hello', { id, role, build: BUILD_ID });
     send(res, 'settings', settingsPayload());
     send(res, 'state', publicState());
     if (role === 'admin') send(res, 'status', statusPayload());
@@ -1035,6 +1203,13 @@ async function route(req, res) {
     if (buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(res, 400, { ok: false, error: 'Not a JPEG' });
     const dest = path.join(sessionDir(sid), name);
     await fsp.mkdir(path.dirname(dest), { recursive: true });
+    if (name === 'strip.jpg' && url.searchParams.get('edited') === '1') {
+      const orig = path.join(sessionDir(sid), 'strip_original.jpg');
+      if (!fs.existsSync(orig) && fs.existsSync(dest)) await fsp.copyFile(dest, orig);
+      let picks = []; try { picks = JSON.parse(url.searchParams.get('picks') || '[]').map(v => str(v, 80)).slice(0, 4); } catch (_) {}
+      updateMetaFor(sid, m => ({ stripEdited: { at: new Date().toISOString(), photos: picks } }));
+      log('Strip edited for', sid, picks.join(', '));
+    }
     await fsp.writeFile(dest, buf);
     return json(res, 200, { ok: true, url: sessionUrl(sid, name) });
   }
@@ -1078,7 +1253,7 @@ async function route(req, res) {
     if (!adminAllowed(req)) return forbidden(res);
     const body = await readJson(req);
     const line = String(body.line || '').trim();
-    if (!/^(ROOM|FLASH|PULSE|STRIP|BREATHE|OFF|PING|LEDS)( \d{1,5}){0,5}$/.test(line)) return json(res, 400, { ok: false, error: 'Not a lights command' });
+    if (!/^(ROOM|FLASH|PULSE|STRIP|BREATHE|OFF|PING|LEDS|NEON|NEONINV|FLASHINV)( \d{1,5}){0,5}$/.test(line)) return json(res, 400, { ok: false, error: 'Not a lights command' });
     if (!lights.status.connected) return json(res, 409, { ok: false, error: 'The lights aren’t connected.' });
     lights.send(line);
     return json(res, 200, { ok: true });
@@ -1109,7 +1284,7 @@ async function route(req, res) {
     const body = await readJson(req);
     const prevTheme = settings.theme.name;
     settings = sanitizeSettings(deepMerge(settings, body));
-    if (settings.theme.name !== prevTheme && !body.prompts && !(body.strip && (body.strip.title || body.strip.footer))) {
+    if (settings.theme.name !== prevTheme && !body.questions && !body.instructions && !(body.strip && (body.strip.title || body.strip.footer))) {
       applyThemePresets(settings, prevTheme, settings.theme.name);
       settings = sanitizeSettings(settings);
     }
@@ -1168,6 +1343,14 @@ async function route(req, res) {
   if (p === '/api/admin/command' && req.method === 'POST') {
     const body = await readJson(req);
     const allowed = ['testScare', 'previewOverlay', 'testSound', 'reloadCamera', 'reloadDisplay', 'testCapture', 'testPrint'];
+    if (body.cmd === 'alignPrint') {
+      // a strip with 1 mm frames on every edge, to measure how far the printer shifts / crops
+      if (settings.print.method !== 'direct') return json(res, 200, { ok: false, error: 'The alignment print needs the “Print directly” method.' });
+      directPrint(path.join(PUBLIC_DIR, 'assets', 'align-strip.jpg'), perSheet(settings.print.layout), settings.print.layout, 'ScareBooth alignment test')
+        .then(() => printNotice(true, 'Alignment test sent. On each edge, note the first coloured frame you can see fully.'))
+        .catch(e => printNotice(false, 'Alignment print failed: ' + e.message));
+      return json(res, 200, { ok: true });
+    }
     if (body.cmd === 'testPrint') {
       body.layout = settings.print.layout; body.copies = 1;
       if (settings.print.method === 'direct') {
@@ -1220,6 +1403,36 @@ async function route(req, res) {
   if (p === '/api/admin/reset-prints' && req.method === 'POST') { printCounter = { total: 0 }; addPrints(0); broadcastStatus(); return json(res, 200, { ok: true }); }
   if (p === '/api/admin/cancel' && req.method === 'POST') { resetToIdle('Session cancelled by staff.'); return json(res, 200, { ok: true }); }
   if (p === '/api/status' && req.method === 'GET') return json(res, 200, statusPayload());
+  if (p === '/api/admin/session-photos' && req.method === 'GET') {
+    if (!adminAllowed(req)) return forbidden(res);
+    const sid = url.searchParams.get('id') || '';
+    if (!/^[\w-]+$/.test(sid) || !fs.existsSync(sessionDir(sid))) return json(res, 404, { ok: false, error: 'Unknown session' });
+    const dir = sessionDir(sid);
+    const ls = async d => { try { return (await fsp.readdir(path.join(dir, d))).sort(); } catch (_) { return []; } };
+    const top = await ls(''), cands = await ls('candidates');
+    let meta = {}; try { meta = JSON.parse(await fsp.readFile(path.join(dir, 'session.json'), 'utf8')); } catch (_) {}
+    const base = u => (u ? String(u).split('?')[0].split('/').pop() : null);
+    const slots = [1, 2, 3].map(n => {
+      const files = [...(top.includes(`photo${n}.jpg`) ? [`photo${n}.jpg`] : []), ...cands.filter(f => new RegExp(`^photo${n}_\\d{2}\\.jpg$`).test(f)).map(f => 'candidates/' + f)];
+      const edited = meta.stripEdited && meta.stripEdited.photos && meta.stripEdited.photos[n - 1];
+      return { files, current: files.includes(edited) ? edited : files[0] || null };
+    });
+    const reactions = top.filter(f => /^reaction_\d{2}\.jpg$/.test(f));
+    const editedR = meta.stripEdited && meta.stripEdited.photos && meta.stripEdited.photos[3];
+    const metaR = base(meta.photos && meta.photos[3]) || (meta.selected >= 0 && meta.reactions && meta.reactions[meta.selected] ? base(meta.reactions[meta.selected].url) : null) || meta.autoSelectedReaction;
+    slots.push({ files: reactions, current: reactions.includes(editedR) ? editedR : reactions.includes(metaR) ? metaR : reactions[0] || null });
+    return json(res, 200, { ok: true, id: sid, base: sessionUrl(sid, ''), slots, hasOriginal: top.includes('strip_original.jpg') });
+  }
+  if (p === '/api/admin/restore-strip' && req.method === 'POST') {
+    if (!adminAllowed(req)) return forbidden(res);
+    const sid = String((await readJson(req)).sessionId || '');
+    const orig = path.join(sessionDir(sid), 'strip_original.jpg');
+    if (!/^[\w-]+$/.test(sid) || !fs.existsSync(orig)) return json(res, 404, { ok: false, error: 'No original strip saved for that session.' });
+    await fsp.copyFile(orig, path.join(sessionDir(sid), 'strip.jpg'));
+    updateMetaFor(sid, m => ({ stripEdited: null }));
+    log('Strip restored to the original for', sid);
+    return json(res, 200, { ok: true });
+  }
   if (p === '/api/sessions' && req.method === 'GET') {
     const ids = (await fsp.readdir(SESSIONS_DIR)).filter(f => /^[\w-]+$/.test(f)).sort().reverse().slice(0, 300);
     const out = [];
@@ -1266,7 +1479,7 @@ function serveShare(req, res, url, p) {
   if (!/^(strip|photo[1-3]|reaction_\d{2})\.jpg$/.test(file)) return notFound(res);
   const slug = String(settings.strip.title || 'ScareBooth').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'ScareBooth';
   const dl = url.searchParams.get('download') ? `${slug}_${sid.slice(0, 10)}_${file}` : null;
-  return serveFile(req, res, path.join(sessionDir(sid), file), { download: dl, cache: 'private, max-age=3600' });
+  return serveFile(req, res, path.join(sessionDir(sid), file), { download: dl, cache: file === 'strip.jpg' ? 'no-cache' : 'private, max-age=3600' });
 }
 
 function htmlEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -1286,12 +1499,25 @@ function sharePage(res, sid, token) {
     let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(sessionDir(sid), 'session.json'), 'utf8')); } catch (_) {}
     const pick = meta.autoSelectedReaction || (Array.isArray(meta.reactions) && meta.selected >= 0 && meta.reactions[meta.selected] ? meta.reactions[meta.selected].file : null);
     const singles = ['photo1.jpg', 'photo2.jpg', 'photo3.jpg', pick].filter(f => f && files.includes(f));
-    body = `<div class="eyebrow">${theme === 'horror' ? 'You survived' : 'Happily ever after'}</div><div class="logo">${title}</div>` +
-      (files.includes('strip.jpg') ? `<img class="strip" src="/d/${token}/strip.jpg" alt="Your photo strip">
-      <a class="btn" href="/d/${token}/strip.jpg?download=1" download>Download strip</a>
-      <p><b>iPhone:</b> tap and hold the strip, then choose <b>Save to Photos</b>. <b>Android:</b> tap Download, or tap and hold the image.</p>` : `<p>Your strip is still being made — refresh in a moment.</p>`) +
-      (singles.length ? `<h2>Single photos</h2><div class="grid">${singles.map(f => `<a href="/d/${token}/${f}?download=1" download><img src="/d/${token}/${f}" alt=""></a>`).join('')}</div>` : '') +
-      `<p>This page works while you’re connected to the booth’s Wi-Fi. Save your photos before you leave!</p>`;
+    // in the language the guests chose at the booth
+    const zh = meta.lang === 'zh', both = !meta.lang || meta.lang === 'both';
+    const TZ = {
+      eyebrow: theme === 'horror' ? '你活下来了' : '从此幸福快乐', alt: '你们的照片条', dl: '下载照片条',
+      howto: '<b>iPhone：</b>长按照片条，选择<b>存储到“照片”</b>。<b>安卓：</b>点“下载”，或长按图片保存。',
+      making: '照片条还在制作中——请稍后刷新。', singles: '单张照片', wifi: '连接拍照亭的 Wi-Fi 时才能打开此页面。离开前请保存好你们的照片！',
+    };
+    const TE = {
+      eyebrow: theme === 'horror' ? 'You survived' : 'Happily ever after', alt: 'Your photo strip', dl: 'Download strip',
+      howto: '<b>iPhone:</b> tap and hold the strip, then choose <b>Save to Photos</b>. <b>Android:</b> tap Download, or tap and hold the image.',
+      making: 'Your strip is still being made — refresh in a moment.', singles: 'Single photos', wifi: 'This page works while you’re connected to the booth’s Wi-Fi. Save your photos before you leave!',
+    };
+    const T = zh ? TZ : !both ? TE : Object.fromEntries(Object.keys(TE).map(k => [k, k === 'howto' || k === 'wifi' || k === 'making' ? `${TE[k]}<br>${TZ[k]}` : `${TE[k]} · ${TZ[k]}`]));
+    body = `<div class="eyebrow">${T.eyebrow}</div><div class="logo">${title}</div>` +
+      (files.includes('strip.jpg') ? `<img class="strip" src="/d/${token}/strip.jpg" alt="${T.alt}">
+      <a class="btn" href="/d/${token}/strip.jpg?download=1" download>${T.dl}</a>
+      <p>${T.howto}</p>` : `<p>${T.making}</p>`) +
+      (singles.length ? `<h2>${T.singles}</h2><div class="grid">${singles.map(f => `<a href="/d/${token}/${f}?download=1" download><img src="/d/${token}/${f}" alt=""></a>`).join('')}</div>` : '') +
+      `<p>${T.wifi}</p>`;
   }
   res.writeHead(sid ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(head + body + '</body></html>');
@@ -1324,7 +1550,11 @@ server.listen(PORT, '0.0.0.0', () => {
     `  Display (booth monitor):  http://localhost:${PORT}/display`,
     `  Operator console:         http://localhost:${PORT}/admin`,
     '  iPad controller (same Wi-Fi):',
-    ...(lanUrls().length ? lanUrls().map(u => `     ${u.url}    (${u.iface})`) : ['     (no network adapter found — connect the PC to Wi-Fi/LAN)']),
+    ...(() => {
+      // hide VirtualBox / VMware / Hyper-V adapters: the iPad can never reach those
+      const all = lanUrls(), real = all.filter(u => u.rank < 10), list = real.length ? real : all;
+      return list.length ? list.map(u => `     ${u.url}    (${u.iface})`) : ['     (no network adapter found — connect the PC to Wi-Fi/LAN)'];
+    })(),
     '',
     `  Photos are saved in: ${SESSIONS_DIR}`,
     '  Keep this window open while the booth is running. Press Ctrl+C to stop.',

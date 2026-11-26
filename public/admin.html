@@ -27,7 +27,7 @@
       <div class="status-grid">
         <div><label>Session</label><div id="stPhase" class="big">—</div><div id="stSession" class="muted"></div></div>
         <div><label>Camera</label><div id="stCamera">—</div></div>
-        <div><label>Scare</label><div id="stScare">—</div></div>
+        <div><label>Scare</label><div id="stScare">—</div><div id="stScareDisplay" class="small" style="color:#ff9a9a"></div></div>
         <div><label>iPad address (open in Safari on the same Wi-Fi)</label><div id="stUrls" class="urls">—</div></div>
       </div>
       <div class="actions">
@@ -150,8 +150,7 @@
     <section class="card">
       <h2>Timing &amp; photos</h2>
       <div class="split two">
-        <div><label>Answer time after each question (s)</label><input type="number" min="0" max="60" step="0.5" data-path="timing.answerSec"></div>
-        <div><label>Countdown (s)</label><input type="number" min="1" max="10" step="1" data-path="timing.countdownSec"></div>
+        <div style="grid-column:1/-1"><p class="muted small" style="margin:0">Time to answer and countdown are set for each question in the <b>Questions</b> card.</p></div>
         <div style="grid-column:1/-1"><label class="toggle"><input type="checkbox" data-path="timing.shutterFlash"> Screen flash — the main display flashes for photos 1–3</label></div>
         <div><label>Screen flash colour</label><select data-path="timing.flashColor"><option value="black">Black (a quick blink; faces lit by the room or flash light)</option><option value="white">White (lights up faces, like a flash)</option></select></div>
         <div><label>Photos taken around each flash</label><input type="number" min="1" max="20" step="1" data-path="timing.shotBurstCount"></div>
@@ -159,15 +158,18 @@
         <div><label>Start taking photos before flash (ms)</label><input type="number" min="0" max="2000" step="50" data-path="timing.preFlashMs"></div>
         <div><label>Keep taking photos after flash (ms)</label><input type="number" min="0" max="2000" step="50" data-path="timing.postFlashMs"></div>
         <div class="muted small" style="grid-column:1/-1">The booth keeps the best photo of each burst: eyes open, faces well lit (not blown out by the flash), sharp, and everyone in the picture.</div>
+        <div><label>Scare strikes on countdown number (0 = random, use the range below)</label><input type="number" min="0" max="10" step="1" data-path="timing.scareOnNumber"></div>
+        <div><label>…this long after that number appears (ms)</label><input type="number" min="0" max="999" step="50" data-path="timing.scareIntoNumberMs"></div>
         <div><label>Scare strikes — earliest (s into final countdown)</label><input type="number" min="0" max="20" step="0.1" data-path="timing.scareAtMinSec"></div>
         <div><label>Scare strikes — latest (s into final countdown)</label><input type="number" min="0" max="20" step="0.1" data-path="timing.scareAtMaxSec"></div>
-        <div><label>Black flash before the scare (ms, 0 = off)</label><input type="number" min="0" max="1500" step="10" data-path="timing.scareBlackoutMs"></div>
+        <div><label>Black flash before the scare (ms, 0 = off — the scare cuts straight in)</label><input type="number" min="0" max="1500" step="10" data-path="timing.scareBlackoutMs"></div>
         <div><label>Jump-scare reaction photos</label><input type="number" min="2" max="40" step="1" data-path="timing.burstCount"></div>
         <div><label>Reaction burst length (s)</label><input type="number" min="0.5" max="10" step="0.1" data-path="timing.burstDurationSec"></div>
+        <div><label>Reaction photos start after the scare appears (ms)</label><input type="number" min="0" max="3000" step="50" data-path="timing.burstStartMs"></div>
         <div style="grid-column:1/-1"><label class="toggle"><input type="checkbox" data-path="flow.chooseOnIpad"> Guests pick the final photo on the iPad <span class="muted small">(off = the booth picks the best reaction)</span></label></div>
         <div><label>Time to pick on iPad (s)</label><input type="number" min="10" max="600" step="5" data-path="timing.chooseTimeoutSec"></div>
         <div><label class="toggle"><input type="checkbox" data-path="flow.showWarning"> Show a warning screen before starting</label></div>
-        <div><label>Strip screen timeout (s)</label><input type="number" min="5" max="1800" step="5" data-path="timing.doneTimeoutSec"></div>
+        <div><label>Strip &amp; QR code screen shows for (s)</label><input type="number" min="5" max="1800" step="5" data-path="timing.doneTimeoutSec"></div>
         <div><label>Idle session timeout (s)</label><input type="number" min="30" max="3600" step="10" data-path="timing.inactivityTimeoutSec"></div>
       </div>
     </section>
@@ -199,7 +201,8 @@
           <div class="light-preview" id="lightPreview">
             <div class="lp" id="lpRoom"><i></i><span>Room light</span></div>
             <div class="lp strip" id="lpStrip"><i></i><span>LED strip</span></div>
-            <div class="lp" id="lpFlash"><i></i><span>Flash</span></div>
+            <div class="lp" id="lpFlash"><i></i><span>COB light</span></div>
+            <div class="lp" id="lpNeon"><i></i><span>RGB neon</span></div>
           </div>
           <div class="actions">
             <button class="btn small" data-light="scare">⚡ Test jump-scare lights</button>
@@ -217,11 +220,24 @@
             <div><label>Jump-scare strip colour</label><input type="color" data-path="lights.scareColor"></div>
             <div><label>LEDs on the strip</label><input type="number" min="1" max="600" step="1" data-path="lights.ledCount"></div>
             <div><label>Strip brightness <output data-for-path="lights.stripBrightness"></output></label><input type="range" min="0" max="255" step="1" data-path="lights.stripBrightness"></div>
+            <div style="grid-column:1/-1"><label>RGB neon <span class="muted small">(relays: red on pin 7, green on pin 4, blue on pin 8 — each colour is on or off)</span></label></div>
+            <div><label>Neon while waiting</label><select data-path="lights.neonIdle"><option value="white">White (red + green + blue)</option><option value="yellow">Warm / yellow (red + green)</option><option value="red">Red</option><option value="green">Green</option><option value="blue">Blue</option><option value="magenta">Pink / magenta (red + blue)</option><option value="cyan">Cyan (green + blue)</option><option value="off">Off</option></select></div>
+            <div><label>Neon during photos</label><select data-path="lights.neonSession"><option value="white">White (red + green + blue)</option><option value="yellow">Warm / yellow (red + green)</option><option value="red">Red</option><option value="green">Green</option><option value="blue">Blue</option><option value="magenta">Pink / magenta (red + blue)</option><option value="cyan">Cyan (green + blue)</option><option value="off">Off</option></select></div>
+            <div><label>Neon at the jump scare</label><select data-path="lights.neonScare"><option value="white">White (red + green + blue)</option><option value="yellow">Warm / yellow (red + green)</option><option value="red">Red</option><option value="green">Green</option><option value="blue">Blue</option><option value="magenta">Pink / magenta (red + blue)</option><option value="cyan">Cyan (green + blue)</option><option value="off">Off</option></select></div>
+            <div><label>Relay type <span class="muted small">(tick if that colour does the opposite: on when it should be off)</span></label>
+              <label class="toggle"><input type="checkbox" data-path="lights.neonInvR"> Red relay switches on with LOW</label>
+              <label class="toggle"><input type="checkbox" data-path="lights.neonInvG"> Green relay switches on with LOW</label>
+              <label class="toggle"><input type="checkbox" data-path="lights.neonInvB"> Blue relay switches on with LOW</label>
+              <label class="toggle"><input type="checkbox" data-path="lights.flashInvert"> COB light is reversed (on when it should be off)</label></div>
+            <div><label>Pin 10 output <span class="muted small">(old Uno code only — the new code makes pin 10 copy the COB light)</span></label><select data-path="lights.relayMode"><option value="room">Room light — on normally, off at the scare</option><option value="scare">Scare light — on only at the jump scare (e.g. red neon)</option></select></div>
+            <div><label class="toggle" style="margin-top:26px"><input type="checkbox" data-path="lights.relayInvert"> Relay switches on with LOW (flip if it’s on when it should be off)</label></div>
             <div><label>Room light level <output data-for-path="lights.roomLevel"></output></label><input type="range" min="0" max="255" step="1" data-path="lights.roomLevel"></div>
-            <div><label>Flash brightness <output data-for-path="lights.flashLevel"></output></label><input type="range" min="0" max="255" step="1" data-path="lights.flashLevel"></div>
+            <div><label>White COB light brightness <output data-for-path="lights.flashLevel"></output> <span class="muted small">(0–255)</span></label><input type="range" min="0" max="255" step="1" data-path="lights.flashLevel"></div>
+            <div><label>Scare flash starts after (ms)</label><input type="number" min="0" max="5000" step="100" data-path="lights.scareFlashDelayMs"></div>
             <div><label>Flash stays on after the burst (ms)</label><input type="number" min="0" max="5000" step="50" data-path="lights.scareFlashExtraMs"></div>
             <div><label>Back to normal after (ms)</label><input type="number" min="0" max="10000" step="100" data-path="lights.revertDelayMs"></div>
-            <div><label class="toggle"><input type="checkbox" data-path="lights.flashOnPhotos"> Also fire the flash light for photos 1–3</label></div>
+            <div><label>White COB light</label><select data-path="lights.flashMode"><option value="steady">Always on — a steady light (no flash)</option><option value="flash">Flash — only for photos / the scare</option></select></div>
+            <div><label class="toggle"><input type="checkbox" data-path="lights.flashOnPhotos"> Flash mode: also fire for photos 1–3</label></div>
           </div>
         </div>
       </div>
@@ -248,23 +264,76 @@
         </div>
         <div>
           <div class="split two">
-            <div><label>Idle colour</label><input type="color" data-path="wiz.idleColor"></div>
-            <div><label>Session colour</label><input type="color" data-path="wiz.sessionColor"></div>
-            <div><label>Jump-scare colour</label><input type="color" data-path="wiz.scareColor"></div>
-            <div><label>Brightness <output data-for-path="wiz.brightness"></output>%</label><input type="range" min="10" max="100" step="1" data-path="wiz.brightness"></div>
+            <div style="grid-column:1/-1"><label>While waiting <span class="muted small" data-wiz-now="idle"></span></label>
+              <div class="wiz-swatches" data-wiz-key="idle"></div>
+              <div class="wiz-white" data-wiz-mode="idle"><label>Fine-tune warmth <output data-for-path="wiz.idleTemp"></output> K</label><input type="range" min="2200" max="6500" step="100" data-path="wiz.idleTemp"></div></div>
+            <div style="grid-column:1/-1"><label>During photos <span class="muted small" data-wiz-now="session"></span></label>
+              <div class="wiz-swatches" data-wiz-key="session"></div>
+              <div class="wiz-white" data-wiz-mode="session"><label>Fine-tune warmth <output data-for-path="wiz.sessionTemp"></output> K</label><input type="range" min="2200" max="6500" step="100" data-path="wiz.sessionTemp"></div></div>
+            <div style="grid-column:1/-1"><label>Jump scare <span class="muted small" data-wiz-now="scare"></span></label>
+              <div class="wiz-swatches" data-wiz-key="scare"></div></div>
+            <div><label>Brightness while waiting / photos <output data-for-path="wiz.brightness"></output>%</label><input type="range" min="10" max="100" step="1" data-path="wiz.brightness"></div>
+            <div><label>Jump-scare brightness <output data-for-path="wiz.scareBrightness"></output>%</label><input type="range" min="10" max="100" step="1" data-path="wiz.scareBrightness"></div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- PROMPTS -->
-    <section class="card">
+    <!-- QUESTIONS (5, English + Chinese) -->
+    <section class="card wide">
       <h2>Questions on the main display</h2>
-      <label>Photo 1</label><textarea rows="2" data-path="prompts.0"></textarea>
-      <label>Photo 2</label><textarea rows="2" data-path="prompts.1"></textarea>
-      <label>Photo 3</label><textarea rows="2" data-path="prompts.2"></textarea>
-      <label>Photo 4 (the jump scare strikes at a random moment — don’t give it away!)</label><textarea rows="2" data-path="prompts.3"></textarea>
-      <label>Guest warning text</label><textarea rows="4" data-path="warning.text"></textarea>
+      <p class="muted small">Every question is shown in English with the Chinese underneath (the same for the instructions and every guest screen). Question 1 is a warm-up with no photo; questions 2–5 each end with a countdown and a photo.</p>
+      <label class="toggle hl"><input type="checkbox" data-path="flow.linkFirstTwo"> Questions 1 and 2 are related (shown as “Question 1 of 5 · Part 1” and “Question 2 of 5 · Part 2”; the total stays 5)</label>
+      <div class="qblock">
+        <label>Question 1 — warm-up, no photo</label>
+        <div class="split two">
+          <div><span class="muted small">English</span><textarea rows="2" data-path="questions.en.0"></textarea></div>
+          <div><span class="muted small">中文</span><textarea rows="2" data-path="questions.zh.0"></textarea></div>
+        </div>
+        <div class="q-timing"><label>Time to answer <input type="number" min="0" max="60" step="0.5" data-path="timing.answerSecs.0"> s</label></div>
+      </div>
+      <div class="qblock">
+        <label>Question 2 — photo 1</label>
+        <div class="split two">
+          <div><span class="muted small">English</span><textarea rows="2" data-path="questions.en.1"></textarea></div>
+          <div><span class="muted small">中文</span><textarea rows="2" data-path="questions.zh.1"></textarea></div>
+        </div>
+        <div class="q-timing"><label>Time to answer <input type="number" min="0" max="60" step="0.5" data-path="timing.answerSecs.1"> s</label><label>Countdown <input type="number" min="1" max="10" step="1" data-path="timing.countdownSecs.1"> s</label></div>
+      </div>
+      <div class="qblock">
+        <label>Question 3 — photo 2</label>
+        <div class="split two">
+          <div><span class="muted small">English</span><textarea rows="2" data-path="questions.en.2"></textarea></div>
+          <div><span class="muted small">中文</span><textarea rows="2" data-path="questions.zh.2"></textarea></div>
+        </div>
+        <div class="q-timing"><label>Time to answer <input type="number" min="0" max="60" step="0.5" data-path="timing.answerSecs.2"> s</label><label>Countdown <input type="number" min="1" max="10" step="1" data-path="timing.countdownSecs.2"> s</label></div>
+      </div>
+      <div class="qblock">
+        <label>Question 4 — photo 3</label>
+        <div class="split two">
+          <div><span class="muted small">English</span><textarea rows="2" data-path="questions.en.3"></textarea></div>
+          <div><span class="muted small">中文</span><textarea rows="2" data-path="questions.zh.3"></textarea></div>
+        </div>
+        <div class="q-timing"><label>Time to answer <input type="number" min="0" max="60" step="0.5" data-path="timing.answerSecs.3"> s</label><label>Countdown <input type="number" min="1" max="10" step="1" data-path="timing.countdownSecs.3"> s</label></div>
+      </div>
+      <div class="qblock">
+        <label>Question 5 — photo 4, the jump scare strikes during its countdown (don’t give it away!)</label>
+        <div class="split two">
+          <div><span class="muted small">English</span><textarea rows="2" data-path="questions.en.4"></textarea></div>
+          <div><span class="muted small">中文</span><textarea rows="2" data-path="questions.zh.4"></textarea></div>
+        </div>
+        <div class="q-timing"><label>Time to answer <input type="number" min="0" max="60" step="0.5" data-path="timing.answerSecs.4"> s</label><label>Countdown <input type="number" min="1" max="10" step="1" data-path="timing.countdownSecs.4"> s</label></div>
+      </div>
+    </section>
+
+    <!-- INSTRUCTIONS -->
+    <section class="card wide">
+      <h2>Instructions (shown on the main display after the first Start)</h2>
+      <p class="muted small">One item per line: <code># Heading</code> (big, bold) · <code>1. Step</code> · <code>! Big line</code> · <code>[ Tap to start ]</code> · anything else is a normal sentence. Line 1 in English is shown with line 1 in Chinese under it, and so on, so keep the same lines in both. Shown on the main display before guests press the second Start (the iPad points them to the big screen). Don’t mention the scare here.</p>
+      <div class="split two">
+        <div><label>English</label><textarea rows="9" data-path="instructions.en"></textarea></div>
+        <div><label>中文</label><textarea rows="9" data-path="instructions.zh"></textarea></div>
+      </div>
     </section>
 
     <!-- STRIP -->
@@ -329,7 +398,16 @@
       <select data-path="print.stripsPerPrint"><option value="2">2 strips (one 4R sheet, cut in two)</option><option value="1">1 strip (strips counted singly; 3 prints uses 2 sheets)</option></select></div>
       <p class="muted small" id="dnpNote" hidden><b style="color:#f3d6a0">DNP printer:</b> open <i>Printing preferences → Advanced</i>, set <b>Paper Size: PR (4x6)</b> and <b>2inch cut: Enable</b>, then OK. ScareBooth picks PR (4x6) for you, but the cut switch lives in the driver. Press <b>Test print</b> — two separate strips should come out.</p>
       <p class="muted small">Reprint any past strip from the <a href="/gallery" target="_blank" style="color:#ffb3b8">gallery</a>. Set paper size and borderless in the printer’s Windows <i>Printing preferences</i> — ScareBooth also picks a 4×6 / 2×6 paper size automatically when the driver offers one. </p>
-      <div class="actions"><button class="btn small" data-cmd="testPrint">🖨 Test print</button><span class="muted" id="printCount"></span><button class="btn small ghost" id="resetPrints">Reset counter</button></div>
+      <div class="print-adjust">
+        <label>Print position &amp; size <span class="muted small">(if the printed strip is shifted or cut at an edge)</span></label>
+        <div class="split three">
+          <div><label class="small">Move up / down (mm, − = up)</label><input type="number" min="-15" max="15" step="0.5" data-path="print.offsetYmm"></div>
+          <div><label class="small">Move left / right (mm, − = left)</label><input type="number" min="-15" max="15" step="0.5" data-path="print.offsetXmm"></div>
+          <div><label class="small">Size (%)</label><input type="number" min="85" max="110" step="0.5" data-path="print.scalePct"></div>
+        </div>
+        <p class="muted small">Press <b>📏 Alignment test</b>: it prints coloured frames 1 mm apart on every edge. On each edge, read the number of the first frame you can see fully. <b>Top and bottom should match</b> — if the top shows <b>0</b> and the bottom <b>3</b>, the picture is 1.5 mm too low: set <b>Move up/down</b> to <b>−1.5</b>. Same for left/right. If both ends are cut, lower <b>Size</b> to about <b>97</b>.</p>
+      </div>
+      <div class="actions"><button class="btn small" data-cmd="testPrint">🖨 Test print</button><button class="btn small ghost" data-cmd="alignPrint">📏 Alignment test</button><span class="muted" id="printCount"></span><button class="btn small ghost" id="resetPrints">Reset counter</button></div>
     </section>
 
     <section class="card">
