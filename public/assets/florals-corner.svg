@@ -1,280 +1,97 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 450 450" width="450" height="450">
-  <!-- Realistic botanical corner rose bouquet for "Till Death Do Us Part" theme -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 420 420" width="420" height="420">
+  <!-- Original corner bouquet of red roses for the "Till Death Do Us Part" theme. Anchored to the top-left corner; mirror with CSS for other corners. -->
   <defs>
-    <!-- Rose Petal Shading Gradients -->
-    <radialGradient id="rgCenter" cx="45%" cy="40%" r="65%">
-      <stop offset="0%" stop-color="#400106"/>
-      <stop offset="40%" stop-color="#730510"/>
-      <stop offset="85%" stop-color="#a60c19"/>
-      <stop offset="100%" stop-color="#d41e2d"/>
+    <radialGradient id="petalOuter" cx="50%" cy="40%" r="70%">
+      <stop offset="0" stop-color="#ff5a5f"/><stop offset="0.6" stop-color="#d4141e"/><stop offset="1" stop-color="#8b0a12"/>
     </radialGradient>
-
-    <radialGradient id="rgDeep" cx="50%" cy="35%" r="70%">
-      <stop offset="0%" stop-color="#60020b"/>
-      <stop offset="55%" stop-color="#990b17"/>
-      <stop offset="90%" stop-color="#c71626"/>
-      <stop offset="100%" stop-color="#e83849"/>
+    <radialGradient id="petalMid" cx="50%" cy="40%" r="70%">
+      <stop offset="0" stop-color="#e8323b"/><stop offset="0.7" stop-color="#b00d18"/><stop offset="1" stop-color="#6e0610"/>
     </radialGradient>
-
-    <radialGradient id="rgOuter" cx="40%" cy="30%" r="75%">
-      <stop offset="0%" stop-color="#b81120"/>
-      <stop offset="60%" stop-color="#dc2435"/>
-      <stop offset="92%" stop-color="#a10d1a"/>
-      <stop offset="100%" stop-color="#70040e"/>
+    <radialGradient id="petalCore" cx="50%" cy="50%" r="60%">
+      <stop offset="0" stop-color="#4a0309"/><stop offset="1" stop-color="#9a0a15"/>
     </radialGradient>
-
-    <linearGradient id="petalHighlight" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#ff7b88" stop-opacity="0.85"/>
-      <stop offset="35%" stop-color="#e62e3f" stop-opacity="0.6"/>
-      <stop offset="100%" stop-color="#800612" stop-opacity="0"/>
+    <radialGradient id="blushOuter" cx="50%" cy="40%" r="70%">
+      <stop offset="0" stop-color="#ff7b7f"/><stop offset="0.6" stop-color="#e3222c"/><stop offset="1" stop-color="#a10b16"/>
+    </radialGradient>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9ccc65"/><stop offset="1" stop-color="#558b2f"/>
     </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#3a0306" flood-opacity="0.28"/></filter>
 
-    <!-- Leaf Gradients -->
-    <linearGradient id="leafGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#55753a"/>
-      <stop offset="45%" stop-color="#344e23"/>
-      <stop offset="100%" stop-color="#1b2d10"/>
-    </linearGradient>
-
-    <linearGradient id="leafGrad2" x1="100%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#6c8f49"/>
-      <stop offset="50%" stop-color="#425f2d"/>
-      <stop offset="100%" stop-color="#223616"/>
-    </linearGradient>
-
-    <linearGradient id="leafHighlight" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#8bb365" stop-opacity="0.6"/>
-      <stop offset="100%" stop-color="#344e23" stop-opacity="0"/>
-    </linearGradient>
-
-    <!-- Stem & Sepal Gradient -->
-    <linearGradient id="stemGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#48682e"/>
-      <stop offset="100%" stop-color="#283d18"/>
-    </linearGradient>
-
-    <!-- Natural Soft Shadow -->
-    <filter id="naturalShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="2" dy="5" stdDeviation="5" flood-color="#280306" flood-opacity="0.45"/>
-    </filter>
-
-    <filter id="leafShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="1" dy="3" stdDeviation="3" flood-color="#10180a" flood-opacity="0.4"/>
-    </filter>
-
-    <!-- Realistic Botanical Leaf Component -->
-    <g id="realisticLeaf">
-      <!-- Base leaf shape -->
-      <path d="M0,0 C15,-18 45,-26 80,-20 C95,-12 110,0 120,10 C105,18 85,32 55,30 C25,28 10,15 0,0 Z" fill="url(#leafGrad1)"/>
-      <!-- Shaded half -->
-      <path d="M0,0 C15,-18 45,-26 80,-20 C95,-12 110,0 120,10 C85,8 45,3 0,0 Z" fill="url(#leafHighlight)"/>
-      <!-- Main vein -->
-      <path d="M0,0 Q60,3 120,10" fill="none" stroke="#223616" stroke-width="1.8" stroke-linecap="round" opacity="0.75"/>
-      <!-- Secondary veins -->
-      <path d="M25,1 Q35,-9 50,-12 M45,2 Q60,-7 78,-10 M70,4 Q85,-3 100,-4 M30,2 Q40,11 55,16 M55,4 Q68,14 85,18 M80,6 Q92,12 105,12"
-            fill="none" stroke="#6c8f49" stroke-width="0.9" opacity="0.6"/>
+    <g id="rose">
+      <g fill="url(#petalOuter)" stroke="#6e0610" stroke-width="1.2" stroke-opacity="0.5">
+        <ellipse cx="0" cy="-30" rx="26" ry="22"/>
+        <ellipse cx="0" cy="-30" rx="26" ry="22" transform="rotate(72)"/>
+        <ellipse cx="0" cy="-30" rx="26" ry="22" transform="rotate(144)"/>
+        <ellipse cx="0" cy="-30" rx="26" ry="22" transform="rotate(216)"/>
+        <ellipse cx="0" cy="-30" rx="26" ry="22" transform="rotate(288)"/>
+      </g>
+      <g fill="url(#petalMid)" stroke="#4a0309" stroke-width="1" stroke-opacity="0.5">
+        <ellipse cx="0" cy="-17" rx="18" ry="15" transform="rotate(36)"/>
+        <ellipse cx="0" cy="-17" rx="18" ry="15" transform="rotate(108)"/>
+        <ellipse cx="0" cy="-17" rx="18" ry="15" transform="rotate(180)"/>
+        <ellipse cx="0" cy="-17" rx="18" ry="15" transform="rotate(252)"/>
+        <ellipse cx="0" cy="-17" rx="18" ry="15" transform="rotate(324)"/>
+      </g>
+      <circle r="13" fill="url(#petalCore)"/>
+      <path d="M-8,2 C-10,-8 2,-12 7,-5 C11,1 4,8 -2,5 C-6,3 -4,-3 0,-3" fill="none" stroke="#ff6b70" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
     </g>
-
-    <!-- Smaller / Serrated Accent Leaf -->
-    <g id="smallLeaf">
-      <path d="M0,0 C10,-14 32,-18 58,-12 C72,-4 82,4 90,12 C78,17 60,25 40,22 C18,19 6,10 0,0 Z" fill="url(#leafGrad2)"/>
-      <path d="M0,0 Q45,5 90,12" fill="none" stroke="#1d2e12" stroke-width="1.4" opacity="0.7"/>
-      <path d="M18,1 Q26,-6 38,-8 M35,3 Q46,-4 60,-6 M24,2 Q32,9 45,12 M45,4 Q56,10 70,12"
-            fill="none" stroke="#7ea854" stroke-width="0.8" opacity="0.5"/>
+    <g id="blushRose">
+      <g fill="url(#blushOuter)" stroke="#7a0811" stroke-width="1.2" stroke-opacity="0.6">
+        <ellipse cx="0" cy="-24" rx="21" ry="18"/>
+        <ellipse cx="0" cy="-24" rx="21" ry="18" transform="rotate(72)"/>
+        <ellipse cx="0" cy="-24" rx="21" ry="18" transform="rotate(144)"/>
+        <ellipse cx="0" cy="-24" rx="21" ry="18" transform="rotate(216)"/>
+        <ellipse cx="0" cy="-24" rx="21" ry="18" transform="rotate(288)"/>
+      </g>
+      <circle r="12" fill="#7a0811" stroke="#7a0811" stroke-opacity="0.6"/>
+      <path d="M-6,2 C-8,-6 2,-9 5,-4 C8,1 3,6 -1,4" fill="none" stroke="#ff5a5f" stroke-width="2" stroke-linecap="round"/>
     </g>
-
-    <!-- Full Botanical Garden Rose (Centerpiece) -->
-    <g id="grandRose">
-      <!-- Outer Guard Petals (Curled & Broad) -->
-      <path d="M-52,18 C-74,-12 -58,-58 -22,-70 C5,-78 48,-68 64,-34 C74,-12 68,26 42,48 C16,68 -28,64 -52,18 Z" fill="#4d0309" opacity="0.6"/>
-
-      <!-- Layer 1: Outermost broad cupped petals -->
-      <path d="M-58,-2 C-72,-34 -38,-72 0,-74 C26,-76 60,-55 58,-25 C42,-44 8,-54 -24,-42 C-45,-32 -54,-15 -58,-2 Z" fill="url(#rgOuter)"/>
-      <path d="M-58,-2 C-72,-34 -38,-72 0,-74 C26,-76 60,-55 58,-25" fill="none" stroke="url(#petalHighlight)" stroke-width="1.8" opacity="0.85"/>
-
-      <path d="M25,-60 C62,-52 80,-15 72,25 C66,54 30,72 -10,72 C-26,72 -34,60 -22,48 C12,58 48,46 54,20 C60,-8 44,-42 25,-60 Z" fill="url(#rgDeep)"/>
-      <path d="M25,-60 C62,-52 80,-15 72,25 C66,54 30,72 -10,72" fill="none" stroke="url(#petalHighlight)" stroke-width="1.8" opacity="0.8"/>
-
-      <path d="M-62,8 C-68,44 -36,75 5,74 C-25,70 -52,45 -48,15 C-46,-2 -56,-4 -62,8 Z" fill="url(#rgOuter)"/>
-      <path d="M-62,8 C-68,44 -36,75 5,74" fill="none" stroke="url(#petalHighlight)" stroke-width="1.6" opacity="0.85"/>
-
-      <path d="M-66,-18 C-74,12 -50,55 -15,64 C-42,50 -56,18 -48,-12 C-44,-24 -60,-28 -66,-18 Z" fill="url(#rgDeep)"/>
-
-      <!-- Layer 2: Mid-tier overlapping velvety petals -->
-      <path d="M-42,-38 C-25,-58 22,-62 46,-40 C58,-24 54,2 40,16 C30,-8 10,-38 -20,-38 C-34,-38 -40,-32 -42,-38 Z" fill="url(#rgCenter)"/>
-      <path d="M-42,-38 C-25,-58 22,-62 46,-40 C58,-24 54,2 40,16" fill="none" stroke="url(#petalHighlight)" stroke-width="1.5" opacity="0.9"/>
-
-      <path d="M38,-35 C58,-12 60,25 36,46 C16,62 -22,58 -36,40 C-10,48 24,42 36,25 C48,6 40,-18 38,-35 Z" fill="url(#rgOuter)"/>
-      <path d="M38,-35 C58,-12 60,25 36,46 C16,62 -22,58 -36,40" fill="none" stroke="url(#petalHighlight)" stroke-width="1.5" opacity="0.85"/>
-
-      <path d="M-45,-15 C-52,18 -32,50 -2,48 C-28,42 -42,16 -34,-10 C-30,-22 -42,-22 -45,-15 Z" fill="url(#rgDeep)"/>
-      <path d="M-45,-15 C-52,18 -32,50 -2,48" fill="none" stroke="url(#petalHighlight)" stroke-width="1.4" opacity="0.8"/>
-
-      <path d="M-22,-48 C10,-55 42,-38 45,-12 C30,-28 2,-36 -20,-30 C-28,-26 -26,-42 -22,-48 Z" fill="url(#rgOuter)"/>
-      <path d="M-22,-48 C10,-55 42,-38 45,-12" fill="none" stroke="url(#petalHighlight)" stroke-width="1.4" opacity="0.9"/>
-
-      <!-- Layer 3: Inner cupped petals wrapping tightly -->
-      <path d="M-28,-24 C-10,-42 25,-40 34,-20 C38,-8 28,15 12,22 C5,5 18,-18 -4,-24 C-16,-28 -24,-18 -28,-24 Z" fill="url(#rgDeep)"/>
-      <path d="M-28,-24 C-10,-42 25,-40 34,-20 C38,-8 28,15 12,22" fill="none" stroke="url(#petalHighlight)" stroke-width="1.3" opacity="0.85"/>
-
-      <path d="M26,-18 C38,2 32,28 14,35 C-5,40 -26,30 -28,15 C-12,22 12,22 20,10 C28,0 20,-12 26,-18 Z" fill="url(#rgOuter)"/>
-      <path d="M26,-18 C38,2 32,28 14,35 C-5,40 -26,30 -28,15" fill="none" stroke="url(#petalHighlight)" stroke-width="1.3" opacity="0.85"/>
-
-      <path d="M-30,-5 C-32,16 -12,32 8,28 C-12,25 -24,10 -20,-5 C-18,-15 -28,-14 -30,-5 Z" fill="url(#rgCenter)"/>
-
-      <!-- Layer 4: Deep Heart / Swirling Rose Core -->
-      <ellipse cx="2" cy="-2" rx="19" ry="16" fill="#3b0105"/>
-      <path d="M-15,-8 C-8,-22 18,-20 20,-6 C22,8 5,16 -8,12 C-18,8 -18,-2 -10,-4 C0,-6 10,2 6,7 C2,10 -6,7 -7,3"
-            fill="none" stroke="url(#petalHighlight)" stroke-width="2.2" stroke-linecap="round"/>
-      <path d="M-9,-12 C2,-18 14,-12 14,-3 C14,6 4,11 -3,8 C-9,5 -8,-1 -2,-2 C3,-3 7,1 5,4"
-            fill="none" stroke="#ffa3ac" stroke-width="1.3" stroke-linecap="round" opacity="0.9"/>
-    </g>
-
-    <!-- Medium Garden Rose (Side / Angled Bloom) -->
-    <g id="mediumRose">
-      <!-- Shadow base -->
-      <ellipse cx="0" cy="0" rx="46" ry="42" fill="#400207" opacity="0.5"/>
-
-      <!-- Outer petals -->
-      <path d="M-42,-12 C-48,-38 -18,-54 12,-50 C38,-46 54,-24 48,6 C40,30 12,48 -18,44 C-38,40 -48,15 -42,-12 Z" fill="url(#rgOuter)"/>
-      <path d="M-42,-12 C-48,-38 -18,-54 12,-50 C38,-46 54,-24 48,6" fill="none" stroke="url(#petalHighlight)" stroke-width="1.5" opacity="0.8"/>
-
-      <path d="M-35,10 C-38,36 -12,50 16,46 C36,42 46,20 40,-6 C28,15 2,30 -22,24 C-30,22 -32,18 -35,10 Z" fill="url(#rgDeep)"/>
-      <path d="M-35,10 C-38,36 -12,50 16,46 C36,42 46,20 40,-6" fill="none" stroke="url(#petalHighlight)" stroke-width="1.4" opacity="0.85"/>
-
-      <!-- Mid petals -->
-      <path d="M-30,-25 C-12,-40 22,-38 34,-18 C40,-2 28,18 10,22 C-5,10 8,-20 -15,-22 C-24,-23 -26,-20 -30,-25 Z" fill="url(#rgCenter)"/>
-      <path d="M-30,-25 C-12,-40 22,-38 34,-18 C40,-2 28,18 10,22" fill="none" stroke="url(#petalHighlight)" stroke-width="1.4" opacity="0.85"/>
-
-      <path d="M22,-20 C34,-4 32,20 15,26 C-2,32 -22,22 -22,8 C-8,14 10,12 16,2 C22,-8 16,-16 22,-20 Z" fill="url(#rgDeep)"/>
-      <path d="M22,-20 C34,-4 32,20 15,26" fill="none" stroke="url(#petalHighlight)" stroke-width="1.3" opacity="0.8"/>
-
-      <!-- Core spiral -->
-      <ellipse cx="2" cy="-2" rx="14" ry="12" fill="#350104"/>
-      <path d="M-10,-6 C-4,-16 12,-14 14,-4 C15,6 3,12 -6,9 C-13,6 -12,-1 -6,-3 C1,-4 8,2 4,6"
-            fill="none" stroke="url(#petalHighlight)" stroke-width="1.8" stroke-linecap="round"/>
-      <path d="M-5,-9 C2,-13 9,-9 9,-2 C9,4 2,8 -2,6"
-            fill="none" stroke="#ffa3ac" stroke-width="1" stroke-linecap="round" opacity="0.85"/>
-    </g>
-
-    <!-- Tender Rosebud with Green Sepals -->
-    <g id="roseBud">
-      <!-- Sepals (Green leaves clutching the bud) -->
-      <path d="M-4,15 C-12,8 -24,4 -32,10 C-24,-2 -15,-10 -6,-6 Z" fill="url(#stemGrad)" filter="url(#leafShadow)"/>
-      <path d="M4,15 C12,8 24,4 32,10 C24,-2 15,-10 6,-6 Z" fill="url(#stemGrad)" filter="url(#leafShadow)"/>
-      <path d="M0,18 C-6,30 -10,45 -8,55 C-4,42 2,32 0,18 Z" fill="url(#stemGrad)"/>
-
-      <!-- Rosebud Petals (Deep Velvet Pointed Cup) -->
-      <path d="M-15,10 C-20,-10 -10,-32 0,-42 C10,-32 20,-10 15,10 C8,18 -8,18 -15,10 Z" fill="url(#rgDeep)"/>
-      <!-- Inner wrapped swirl -->
-      <path d="M-10,5 C-14,-10 -6,-28 0,-34 C6,-26 12,-8 8,6 C3,12 -5,12 -10,5 Z" fill="url(#rgCenter)"/>
-      <path d="M-6,-2 C-10,-14 -4,-26 0,-30 C4,-24 8,-12 4,0" fill="none" stroke="url(#petalHighlight)" stroke-width="1.5" stroke-linecap="round"/>
-      <path d="M-3,-16 C0,-22 4,-20 3,-14 C2,-8 -3,-6 -3,-16" fill="none" stroke="#ffa3ac" stroke-width="1" stroke-linecap="round"/>
-
-      <!-- Center Sepal crossing over -->
-      <path d="M-2,15 C-5,-2 -2,-18 -12,-30 C-4,-18 2,-4 0,15 Z" fill="#4d6f30"/>
-    </g>
-
-    <!-- Sprig of White Baby's Breath (Gypsophila) -->
-    <g id="babysBreath">
-      <!-- Slender olive twigs -->
-      <path d="M0,50 Q15,30 25,10 M15,30 Q35,22 45,6 M25,10 Q28,-10 32,-25 M25,10 Q12,-8 6,-20 M45,6 Q55,-5 65,-15 M45,6 Q42,18 52,28"
-            fill="none" stroke="#5a7a3e" stroke-width="1.2" stroke-linecap="round" opacity="0.8"/>
-      <!-- Delicate florets with soft ivory center -->
-      <circle cx="32" cy="-25" r="4.2" fill="#ffffff" filter="url(#naturalShadow)"/>
-      <circle cx="32" cy="-25" r="1.6" fill="#f7e6a1"/>
-
-      <circle cx="6" cy="-20" r="3.6" fill="#ffffff"/>
-      <circle cx="6" cy="-20" r="1.4" fill="#f7e6a1"/>
-
-      <circle cx="65" cy="-15" r="4" fill="#ffffff" filter="url(#naturalShadow)"/>
-      <circle cx="65" cy="-15" r="1.5" fill="#f7e6a1"/>
-
-      <circle cx="52" cy="28" r="3.4" fill="#ffffff"/>
-      <circle cx="52" cy="28" r="1.3" fill="#f7e6a1"/>
-
-      <circle cx="45" cy="6" r="3.8" fill="#ffffff"/>
-      <circle cx="45" cy="6" r="1.5" fill="#f7e6a1"/>
-    </g>
-
-    <!-- Floating Curved Petal -->
-    <g id="fallingPetal">
-      <path d="M0,0 C8,-12 24,-14 30,-5 C34,6 20,20 8,16 C0,14 -4,6 0,0 Z" fill="url(#rgDeep)"/>
-      <path d="M0,0 C8,-12 24,-14 30,-5" fill="none" stroke="url(#petalHighlight)" stroke-width="1.2" opacity="0.8"/>
-    </g>
+    <path id="leafShape" d="M0,0 C18,-16 52,-18 74,0 C52,18 18,16 0,0 Z"/>
+    <path id="heart" d="M0,6 C-2,2 -9,-1 -9,-6 C-9,-10 -5,-12 -2.5,-11 C-1,-10.5 0,-9 0,-8 C0,-9 1,-10.5 2.5,-11 C5,-12 9,-10 9,-6 C9,-1 2,2 0,6 Z"/>
   </defs>
 
-  <!-- ==================== BOUQUET COMPOSITION ==================== -->
-  <g>
-    <!-- 1. Background Vines and Curving Stems -->
-    <g stroke="url(#stemGrad)" fill="none" stroke-linecap="round" opacity="0.85">
-      <path d="M0,0 C120,35 240,40 370,25" stroke-width="3.5"/>
-      <path d="M0,0 C35,120 40,240 25,370" stroke-width="3.5"/>
-      <path d="M60,60 Q180,110 310,130" stroke-width="2.2" opacity="0.6"/>
-      <path d="M60,60 Q110,180 130,310" stroke-width="2.2" opacity="0.6"/>
+  <g filter="url(#soft)">
+    <!-- leaves -->
+    <g fill="url(#leaf)">
+      <use href="#leafShape" xlink:href="#leafShape" transform="translate(150,40) rotate(10)"/>
+      <use href="#leafShape" xlink:href="#leafShape" transform="translate(60,150) rotate(80)"/>
+      <use href="#leafShape" xlink:href="#leafShape" transform="translate(185,120) rotate(35) scale(0.9)"/>
+      <use href="#leafShape" xlink:href="#leafShape" transform="translate(120,175) rotate(60) scale(0.85)"/>
+      <use href="#leafShape" xlink:href="#leafShape" transform="translate(250,30) rotate(-5) scale(0.8)"/>
+      <use href="#leafShape" xlink:href="#leafShape" transform="translate(30,250) rotate(95) scale(0.8)"/>
     </g>
-
-    <!-- 2. Lush Botanical Foliage & Leaves (Backdrop) -->
-    <g filter="url(#leafShadow)">
-      <!-- Top edge leaves spreading outward -->
-      <use href="#realisticLeaf" xlink:href="#realisticLeaf" transform="translate(140, 28) rotate(-8) scale(0.95)"/>
-      <use href="#smallLeaf" xlink:href="#smallLeaf" transform="translate(225, 22) rotate(12) scale(0.9)"/>
-      <use href="#realisticLeaf" xlink:href="#realisticLeaf" transform="translate(290, 15) rotate(-5) scale(0.8)"/>
-      <use href="#smallLeaf" xlink:href="#smallLeaf" transform="translate(350, 16) rotate(18) scale(0.65)"/>
-
-      <!-- Left edge leaves spreading downward -->
-      <use href="#realisticLeaf" xlink:href="#realisticLeaf" transform="translate(28, 140) rotate(98) scale(0.95)"/>
-      <use href="#smallLeaf" xlink:href="#smallLeaf" transform="translate(22, 225) rotate(78) scale(0.9)"/>
-      <use href="#realisticLeaf" xlink:href="#realisticLeaf" transform="translate(15, 290) rotate(95) scale(0.8)"/>
-      <use href="#smallLeaf" xlink:href="#smallLeaf" transform="translate(16, 350) rotate(72) scale(0.65)"/>
-
-      <!-- Center / diagonal filler foliage -->
-      <use href="#realisticLeaf" xlink:href="#realisticLeaf" transform="translate(150, 110) rotate(42) scale(1)"/>
-      <use href="#smallLeaf" xlink:href="#smallLeaf" transform="translate(195, 145) rotate(52) scale(0.85)"/>
-      <use href="#smallLeaf" xlink:href="#smallLeaf" transform="translate(110, 175) rotate(32) scale(0.85)"/>
-      <use href="#realisticLeaf" xlink:href="#realisticLeaf" transform="translate(95, 225) rotate(65) scale(0.8)"/>
-      <use href="#realisticLeaf" xlink:href="#realisticLeaf" transform="translate(225, 95) rotate(22) scale(0.8)"/>
+    <g stroke="#3f6b1f" stroke-width="1.4" fill="none" opacity="0.6">
+      <path d="M152,40 l70,12"/><path d="M60,152 l14,72"/><path d="M187,121 l55,40"/>
     </g>
-
-    <!-- 3. Baby's Breath Sprigs (Airy, elegant contrast) -->
-    <use href="#babysBreath" xlink:href="#babysBreath" transform="translate(250, 45) rotate(15) scale(0.85)"/>
-    <use href="#babysBreath" xlink:href="#babysBreath" transform="translate(45, 250) rotate(75) scale(0.85)"/>
-    <use href="#babysBreath" xlink:href="#babysBreath" transform="translate(190, 180) rotate(45) scale(0.8)"/>
-
-    <!-- 4. Rosebuds at the outer extremities -->
-    <g filter="url(#naturalShadow)">
-      <!-- Top branch bud -->
-      <use href="#roseBud" xlink:href="#roseBud" transform="translate(375, 25) rotate(82) scale(0.72)"/>
-      <!-- Left branch bud -->
-      <use href="#roseBud" xlink:href="#roseBud" transform="translate(25, 375) rotate(8) scale(0.72)"/>
-      <!-- Intermediate diagonal bud -->
-      <use href="#roseBud" xlink:href="#roseBud" transform="translate(255, 125) rotate(58) scale(0.65)"/>
-      <use href="#roseBud" xlink:href="#roseBud" transform="translate(125, 255) rotate(32) scale(0.65)"/>
+    <!-- vine with buds -->
+    <path d="M10,10 C120,40 230,30 330,18" fill="none" stroke="#7cb342" stroke-width="3"/>
+    <path d="M10,10 C40,120 30,230 18,330" fill="none" stroke="#7cb342" stroke-width="3"/>
+    <g fill="#b00d18">
+      <ellipse cx="300" cy="16" rx="7" ry="10" transform="rotate(70 300 16)"/>
+      <ellipse cx="335" cy="20" rx="5" ry="8" transform="rotate(80 335 20)"/>
+      <ellipse cx="16" cy="300" rx="10" ry="7" transform="rotate(20 16 300)"/>
+      <ellipse cx="20" cy="335" rx="8" ry="5" transform="rotate(10 20 335)"/>
     </g>
-
-    <!-- 5. Secondary Garden Roses (Lush mid-tier blooms) -->
-    <g filter="url(#naturalShadow)">
-      <!-- Top-right rose -->
-      <use href="#mediumRose" xlink:href="#mediumRose" transform="translate(225, 55) rotate(-15) scale(1.15)"/>
-      <!-- Bottom-left rose -->
-      <use href="#mediumRose" xlink:href="#mediumRose" transform="translate(55, 225) rotate(75) scale(1.15)"/>
-      <!-- Diagonal outward rose -->
-      <use href="#mediumRose" xlink:href="#mediumRose" transform="translate(175, 170) rotate(25) scale(0.95)"/>
+    <!-- roses -->
+    <use href="#rose" xlink:href="#rose" transform="translate(70,70) scale(1.55)"/>
+    <use href="#blushRose" xlink:href="#blushRose" transform="translate(165,62) scale(1.15)"/>
+    <use href="#blushRose" xlink:href="#blushRose" transform="translate(58,168) scale(1.1) rotate(30)"/>
+    <use href="#rose" xlink:href="#rose" transform="translate(140,140) scale(0.95) rotate(20)"/>
+    <use href="#rose" xlink:href="#rose" transform="translate(235,52) scale(0.7) rotate(40)"/>
+    <use href="#rose" xlink:href="#rose" transform="translate(48,240) scale(0.7) rotate(10)"/>
+    <!-- baby's breath -->
+    <g fill="#ffffff" opacity="0.95">
+      <circle cx="210" cy="95" r="4"/><circle cx="220" cy="105" r="3"/><circle cx="200" cy="108" r="3"/>
+      <circle cx="98" cy="210" r="4"/><circle cx="108" cy="222" r="3"/><circle cx="90" cy="226" r="3"/>
+      <circle cx="275" cy="60" r="3"/><circle cx="62" cy="282" r="3"/>
     </g>
-
-    <!-- 6. Grand Centerpiece Rose (The Crowning Jewel of the Corner) -->
-    <g filter="url(#naturalShadow)">
-      <use href="#grandRose" xlink:href="#grandRose" transform="translate(92, 92) rotate(-8) scale(1.58)"/>
-    </g>
-
-    <!-- 7. Romantic Floating Velvet Petals (Drifting towards the center screen) -->
-    <g opacity="0.9" filter="url(#naturalShadow)">
-      <use href="#fallingPetal" xlink:href="#fallingPetal" transform="translate(305, 75) rotate(-18) scale(0.9)"/>
-      <use href="#fallingPetal" xlink:href="#fallingPetal" transform="translate(75, 305) rotate(72) scale(0.9)"/>
-      <use href="#fallingPetal" xlink:href="#fallingPetal" transform="translate(255, 195) rotate(35) scale(0.85)"/>
-      <use href="#fallingPetal" xlink:href="#fallingPetal" transform="translate(195, 255) rotate(15) scale(0.8)"/>
-      <use href="#fallingPetal" xlink:href="#fallingPetal" transform="translate(330, 120) rotate(-40) scale(0.65)"/>
-      <use href="#fallingPetal" xlink:href="#fallingPetal" transform="translate(120, 330) rotate(85) scale(0.65)"/>
+    <!-- little hearts -->
+    <g fill="#c8101e" opacity="0.85">
+      <use href="#heart" xlink:href="#heart" transform="translate(215,150) scale(1.2) rotate(-12)"/>
+      <use href="#heart" xlink:href="#heart" transform="translate(150,215) scale(1) rotate(10)"/>
+      <use href="#heart" xlink:href="#heart" transform="translate(300,90) scale(0.8)"/>
+      <use href="#heart" xlink:href="#heart" transform="translate(95,300) scale(0.8)"/>
     </g>
   </g>
 </svg>

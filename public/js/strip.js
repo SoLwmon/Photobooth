@@ -140,7 +140,7 @@
       await Promise.all([document.fonts.load('120px "Great Vibes"'), document.fonts.load('italic 34px "Playfair Display"'), document.fonts.load('700 26px Quicksand')]);
     } catch (_) {}
     let floral = null;
-    try { floral = await loadImage('/assets/florals-corner.svg?v=realistic-roses-v2'); } catch (_) {}
+    try { floral = await loadImage('/assets/florals-corner.svg?v=red-roses'); } catch (_) {}
     const logo = opts.logo;
     // with the logo the title is in the artwork, so the top only keeps the date
     const W = 1200, H = 3600, M = 60, TOP = logo ? 170 : 400, MAT = 14;
