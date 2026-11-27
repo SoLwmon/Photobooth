@@ -39,7 +39,7 @@
 .theme-romance .pill { background: rgba(255, 255, 255, 0.8); color: var(--ash); }
 
 /* floral corners (decorations, never over the middle of the picture) */
-.florals { display: none; position: fixed; pointer-events: none; z-index: 0; width: clamp(140px, 17vw, 330px); aspect-ratio: 1; background: url('/assets/florals-corner.svg?v=red-roses') no-repeat 0 0 / contain; }
+.florals { display: none; position: fixed; pointer-events: none; z-index: 0; width: clamp(140px, 17vw, 330px); aspect-ratio: 1; background: url('/assets/florals-corner.svg?v=realistic-roses-v2') no-repeat 0 0 / contain; }
 .theme-romance .florals { display: block; }
 .florals.tl { left: 0; top: 0; }
 .florals.tr { right: 0; top: 0; transform: scaleX(-1); }
