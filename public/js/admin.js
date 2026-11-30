@@ -320,8 +320,46 @@
   $('#pvOnDisplay').addEventListener('change', (e) => cmd({ cmd: 'previewOverlay', on: e.target.checked }));
   $('#openDisplay').addEventListener('click', () => window.open('/display', 'scarebooth-display', 'popup'));
   $('#cancelSession').addEventListener('click', async () => {
-    if (!confirm('Cancel the guest session in progress? Photos already taken stay saved.')) return;
-    try { await api('/api/admin/cancel', { json: {} }); log('Session cancelled'); } catch (e) { toast(e.message); }
+    const active = status && status.phase !== 'idle';
+    if (active) {
+      const c = status.currentCouple ? ` (Couple ${status.currentCouple})` : '';
+      if (!confirm(`Cancel the session in progress${c}? Saved files stay on disk, and the next session will reuse${c || ' this number'}.`)) return;
+      try {
+        const r = await api('/api/admin/cancel', { json: {} });
+        const msg = r.nextCouple ? `Session cancelled — next session will still be Couple ${r.nextCouple}.` : 'Session cancelled.';
+        toast(msg, true); log(msg);
+      } catch (e) { toast(e.message); }
+    } else {
+      const prev = status && status.nextCouple > 1 ? status.nextCouple - 1 : 1;
+      if (!confirm(`No session is running right now. Mark the last session (Couple ${prev}) as cancelled/test so the next couple still gets Couple ${prev}? (Downloaded/saved files are kept.)`)) return;
+      try {
+        const r = await api('/api/admin/couple', { json: { action: 'cancelLast' } });
+        const msg = `Next session set back to Couple ${r.nextCouple} (previous files kept).`;
+        toast(msg, true); log(msg);
+      } catch (e) { toast(e.message); }
+    }
+  });
+  $('#rewindCouple').addEventListener('click', async () => {
+    const active = status && status.phase !== 'idle';
+    try {
+      if (active) {
+        const c = status.currentCouple ? `Couple ${status.currentCouple}` : 'this session';
+        if (!confirm(`Cancel ${c} and reuse ${c} for the next guests? (Saved files stay on disk.)`)) return;
+        const r = await api('/api/admin/cancel', { json: {} });
+        toast(`Cancelled — next couple is still Couple ${r.nextCouple}.`, true);
+      } else {
+        const r = await api('/api/admin/couple', { json: { action: 'cancelLast' } });
+        toast(`Next couple set back to Couple ${r.nextCouple} (previous files kept).`, true);
+      }
+    } catch (e) { toast(e.message); }
+  });
+  $('#setCoupleBtn').addEventListener('click', async () => {
+    const n = parseInt($('#nextCoupleInput').value, 10);
+    if (!Number.isFinite(n) || n < 1) return toast('Enter a couple number of 1 or higher.');
+    try {
+      const r = await api('/api/admin/couple', { json: { next: n } });
+      toast(`Next session will be Couple ${r.nextCouple}.`, true);
+    } catch (e) { toast(e.message); }
   });
   $('#resetAll').addEventListener('click', async () => {
     if (!confirm('Reset every setting (prompts, timing, placement…) to the defaults? Uploaded files are kept.')) return;
@@ -359,6 +397,13 @@
     $('#pIpad').lastChild.textContent = s.clients.controller > 1 ? `iPad ×${s.clients.controller}` : 'iPad';
     $('#stPhase').textContent = s.phase;
     $('#stSession').textContent = s.sessionId || '';
+    if ($('#stCouple')) {
+      const nc = s.nextCouple || 1;
+      $('#stCouple').textContent = s.currentCouple ? `Now: Couple ${s.currentCouple} · Next: ${nc}` : `Next: Couple ${nc}`;
+      if (document.activeElement !== $('#nextCoupleInput')) $('#nextCoupleInput').value = nc;
+      $('#rewindCouple').textContent = s.currentCouple ? `↩ Cancel & reuse #${s.currentCouple}` : nc > 1 ? `↩ Cancel test / reuse #${nc - 1}` : '↩ At #1';
+      $('#rewindCouple').disabled = !s.currentCouple && nc <= 1;
+    }
     const cam = s.camera;
     $('#stCamera').innerHTML = s.displayOnline
       ? `${esc(cam.label || '—')}${cam.width ? ` <span class="muted">${cam.width}×${cam.height}</span>` : ''}<div class="small ${cam.ok ? 'muted' : ''}" style="${cam.ok ? '' : 'color:#ff9a9a'}">${esc(cam.message || '')}</div>` +
@@ -554,8 +599,68 @@
       note.textContent = e.message;
     }
   }
-  $('#refreshPrinters').addEventListener('click', loadPrinters);
+  $('#refreshPrinters').addEventListener('click', () => { loadPrinters(); loadPrintQueue(); });
   setTimeout(loadPrinters, 800);
+
+  // ---- live Windows Print Queue viewer & delete controls
+  let pqBusy = false;
+  async function loadPrintQueue() {
+    if (pqBusy || document.hidden) return;
+    const info = $('#pqPrinterInfo'), box = $('#pqList'), clearBtn = $('#pqClear');
+    if (!box) return;
+    try {
+      const r = await api('/api/print-queue');
+      if (!r.ok) { box.textContent = r.error || 'Could not read print queue.'; return; }
+      const jobs = Array.isArray(r.jobs) ? r.jobs : [];
+      if (info) {
+        const stColor = r.offline ? '#f3d6a0' : '#9fd8a2';
+        info.innerHTML = r.printer ? `— <b>${esc(r.printer)}</b> (<span style="color:${stColor}">${esc(r.printerState || 'Ready')}</span>)` : '';
+      }
+      if (clearBtn) {
+        clearBtn.hidden = jobs.length === 0;
+        clearBtn.textContent = `🗑 Clear all (${jobs.length})`;
+      }
+      if (!jobs.length) {
+        box.innerHTML = '<span style="color:#9fd8a2">Queue is empty (0 jobs waiting).</span>';
+      } else {
+        box.innerHTML = jobs.map(j => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;margin-top:5px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);border-radius:8px">
+            <div>
+              <b style="color:#ffd0d4">#${j.id} · ${esc(j.document || 'Strip')}</b>
+              <span class="muted"> · ${esc(j.status || 'Queued')}${j.submitted ? ' · ' + esc(j.submitted) : ''}</span>
+            </div>
+            <button type="button" class="btn small ghost" data-pq-del="${j.id}" style="padding:4px 10px;min-height:0;color:#ffb3bc">✕ Delete</button>
+          </div>`).join('');
+      }
+    } catch (_) {}
+  }
+  if ($('#pqRefresh')) $('#pqRefresh').addEventListener('click', loadPrintQueue);
+  if ($('#pqClear')) $('#pqClear').addEventListener('click', async () => {
+    if (!confirm('Delete ALL waiting print jobs from the Windows Print Queue?')) return;
+    pqBusy = true;
+    try {
+      await api('/api/print-queue', { json: { action: 'clear' } });
+      toast('Cleared all jobs from the print queue.', true);
+    } catch (e) { toast(e.message); }
+    pqBusy = false;
+    loadPrintQueue();
+  });
+  if ($('#pqList')) $('#pqList').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-pq-del]');
+    if (!b) return;
+    const jobId = Number(b.dataset.pqDel);
+    b.disabled = true;
+    pqBusy = true;
+    try {
+      await api('/api/print-queue', { json: { action: 'delete', jobId } });
+      toast(`Removed print job #${jobId} from queue.`, true);
+    } catch (er) { toast(er.message); }
+    pqBusy = false;
+    loadPrintQueue();
+  });
+  $('#printerSelect').addEventListener('change', () => setTimeout(loadPrintQueue, 300));
+  setTimeout(loadPrintQueue, 1000);
+  setInterval(loadPrintQueue, 5000);
 
   api('/api/sessions').then(r => { $('#dataDir').textContent = 'Photos are stored in: ' + r.sessionsDir; }).catch(() => {});
   window.__admin = { renderer };

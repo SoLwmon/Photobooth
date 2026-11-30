@@ -130,10 +130,15 @@
    * Score candidate frames. `frames` are ImageBitmaps / canvases. `reaction` (optional) is an array of
    * reaction strengths (0..n) for the jump-scare burst. Returns { best, scores, details, faceAnalysis }.
    */
+  const yieldFrame = () => new Promise(r => setTimeout(r, 12));
+
   async function pick(frames, { reaction = null, times = null, idealMs = null, prefer = -1 } = {}) {
     await load();
     const a = [];
-    for (const f of frames) a.push(await analyzeFrame(f, false));
+    for (const f of frames) {
+      a.push(await analyzeFrame(f, false));
+      await yieldFrame(); // let MediaRecorder / GPU encode video frames smoothly without stalling
+    }
     if (faceReady) {
       // quick pre-score (whole-picture exposure + sharpness [+ reaction]) to choose which frames get the face check
       const maxS = Math.max(1e-6, ...a.map(x => x.whole.sharp));
@@ -141,10 +146,18 @@
         const w = x.whole, ex = clamp01(1 - (w.mean < 0.25 ? (0.25 - w.mean) * 2.5 : w.mean > 0.7 ? (w.mean - 0.7) * 3 : 0) - w.clipped * 6 - w.dark * 2);
         return 0.6 * ex + 0.4 * (w.sharp / maxS) + (reaction ? 0.8 * ((reaction[i] || 0) / Math.max(1e-6, ...reaction)) : 0);
       });
-      // the scare burst: check every frame (up to 16), since the biggest scare face can be in any of them
-      const k = reaction ? Math.min(16, a.length) : FACE_TOP_K;
-      const top = pre.map((v, i) => [v, i]).sort((p, q) => q[0] - p[0]).slice(0, k).map(p => p[1]);
-      for (const i of top) await addFaces(a[i], !!reaction);
+      // check the top sharpest/strongest frames (always including `prefer` and its neighbours) so WebGL never starves video encoding
+      const k = reaction ? Math.min(6, a.length) : FACE_TOP_K;
+      const topSet = new Set(pre.map((v, i) => [v, i]).sort((p, q) => q[0] - p[0]).slice(0, k).map(p => p[1]));
+      if (prefer >= 0 && prefer < a.length) {
+        topSet.add(prefer);
+        if (prefer > 0) topSet.add(prefer - 1);
+        if (prefer + 1 < a.length) topSet.add(prefer + 1);
+      }
+      for (const i of topSet) {
+        await addFaces(a[i], !!reaction);
+        await yieldFrame();
+      }
     }
     const maxFaces = Math.max(0, ...a.map(x => x.faces.length));
     const sharpVals = a.map(x => x.faces.length ? x.faces.reduce((s, f) => s + f.stats.sharp, 0) / x.faces.length : x.whole.sharp);
@@ -210,14 +223,11 @@
       details.forEach((d, i) => { if (ok(d, i, n) && (best < 0 || d.score > details[best].score)) best = i; });
     }
     if (best < 0) best = 0;
-    // A preferred frame (e.g. reaction 4): use it if it passes every rule; otherwise the nearest frame that does.
+    // When a specific frame is chosen (e.g. reaction 4), always use that exact frame unconditionally.
     let preferred = null;
     if (prefer >= 0 && prefer < details.length) {
-      const good = details.map((d, i) => i).filter(i => ok(details[i], i, rules.length));
-      if (good.length) {
-        good.sort((p, q) => Math.abs(p - prefer) - Math.abs(q - prefer) || details[q].score - details[p].score);
-        best = good[0]; preferred = best === prefer ? 'used' : 'nearest';
-      } else preferred = 'none passed';
+      best = prefer;
+      preferred = 'fixed';
     }
     details.forEach((d, i) => { d.passed = rules.map(r => r(d)); });
     return { best, scores: details.map(d => d.score), details, faceAnalysis: faceReady, preferred };

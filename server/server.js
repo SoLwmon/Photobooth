@@ -178,7 +178,7 @@ const DEFAULT_SETTINGS = {
     recordAfterScanSec: 3, // the session video keeps going this long after the guests open the QR link
     preferReaction: 4,     // jump-scare photo: use this reaction shot (1–10) if it is sharp and shows everyone (0 = fully automatic)
   },
-  flow: { chooseOnIpad: false, showWarning: false, linkFirstTwo: true }, // linkFirstTwo: questions 1 and 2 are Part 1 and Part 2 of one question
+  flow: { chooseOnIpad: false, showWarning: false, linkFirstTwo: true, askQueueNo: true }, // askQueueNo: guests enter their queue # on the iPad before starting
   record: { enabled: true, audio: true, micId: '', micLabel: '', videoKbps: 4000, size: '720p', keepCandidates: true },
   lights: {
     enabled: true, port: 'auto', ledCount: 60, stripBrightness: 180, roomLevel: 255, flashLevel: 255, relayMode: 'room', relayInvert: true,
@@ -309,7 +309,7 @@ function sanitizeSettings(s) {
       doneTimeoutSec: Math.round(clamp(t.doneTimeoutSec, 5, 1800, 25)),
       inactivityTimeoutSec: Math.round(clamp(t.inactivityTimeoutSec, 30, 3600, 180)),
     },
-    flow: { chooseOnIpad: bool(m.flow.chooseOnIpad, false), showWarning: bool(m.flow.showWarning, false), linkFirstTwo: bool(m.flow.linkFirstTwo, true) },
+    flow: { chooseOnIpad: bool(m.flow.chooseOnIpad, false), showWarning: bool(m.flow.showWarning, false), linkFirstTwo: bool(m.flow.linkFirstTwo, true), askQueueNo: bool(m.flow.askQueueNumber ?? m.flow.askQueueNo, true), askQueueNumber: bool(m.flow.askQueueNumber ?? m.flow.askQueueNo, true) },
     record: {
       enabled: bool(m.record.enabled, true), audio: bool(m.record.audio, true),
       micId: str(m.record.micId, 300), micLabel: str(m.record.micLabel, 300),
@@ -540,7 +540,7 @@ let lastScarePerf = null; // how smoothly the last scare played (console)
 function statusPayload() {
   const counts = { display: 0, controller: 0, admin: 0 };
   for (const c of clients.values()) counts[c.role] = (counts[c.role] || 0) + 1;
-  return { clients: counts, displayOnline: displayOnline(), camera: cameraStatus, urls: lanUrls(), tunnel: tunnelInfo(), lights: lights.info(), wiz: wiz.info(), shareHost: shareHost(), prints: printCounter.total || 0, phase: state.phase, sessionId: state.sessionId, lastScarePerf };
+  return { clients: counts, displayOnline: displayOnline(), camera: cameraStatus, urls: lanUrls(), tunnel: tunnelInfo(), lights: lights.info(), wiz: wiz.info(), shareHost: shareHost(), prints: printCounter.total || 0, nextCouple: coupleCounter.next || 1, currentCouple: coupleNumOf(state.sessionId) || state.queueNo || null, phase: state.phase, sessionId: state.sessionId, lastScarePerf };
 }
 function broadcastStatus() { broadcast('status', statusPayload(), ['admin']); }
 // A fingerprint of the web pages' code: open pages reload themselves when the program is updated.
@@ -572,7 +572,7 @@ const state = {
   question: 0,            // 1–5 on screen; question 1 has no photo, questions 2–5 are photos 1–4
   reactions: [], previewIndex: -1, selected: -1, stripUrl: null, photos: [],
   shareToken: null, printStatus: 'off', printCopies: 0, printAuto: false,
-  pendingCmd: null, updatedAt: Date.now(),
+  queueNo: null, pendingCmd: null, updatedAt: Date.now(),
 };
 
 // ---- share links (QR download) ------------------------------------------------
@@ -600,11 +600,37 @@ function shareUrlFor(token) {
   return shareOnline() ? `${tunnel.url}/d/${token}` : `http://${shareHost()}:${PORT}/d/${token}`;
 }
 
-// ---- print counter ---------------------------------------------------------------
+// ---- print & couple counters -----------------------------------------------------
 const PRINTS_FILE = path.join(DATA_DIR, 'prints.json');
 let printCounter = { total: 0 };
 try { printCounter = JSON.parse(fs.readFileSync(PRINTS_FILE, 'utf8')); } catch (_) {}
 function addPrints(n) { printCounter.total = (printCounter.total || 0) + n; try { fs.writeFileSync(PRINTS_FILE, JSON.stringify(printCounter)); } catch (_) {} }
+
+const COUPLES_FILE = path.join(DATA_DIR, 'couples.json');
+let coupleCounter = { next: 1, lastSid: null, lastCouple: null };
+try {
+  const c = JSON.parse(fs.readFileSync(COUPLES_FILE, 'utf8'));
+  if (c && Number.isInteger(c.next) && c.next >= 1) coupleCounter = { next: c.next, lastSid: c.lastSid || null, lastCouple: c.lastCouple || null };
+} catch (_) {}
+function saveCouples() { try { fs.writeFileSync(COUPLES_FILE, JSON.stringify(coupleCounter)); } catch (_) {} }
+function coupleNumOf(sid) { const m = /^couple_(\d+)_/.exec(sid || ''); return m ? parseInt(m[1], 10) : null; }
+function couplePrefix(sid) { const m = /^couple_\d+_/.exec(sid || ''); return m ? m[0] : ''; }
+function stripFileOf(sid) {
+  const p = couplePrefix(sid), dir = sessionDir(sid);
+  if (p && fs.existsSync(path.join(dir, p + 'strip.jpg'))) return p + 'strip.jpg';
+  if (fs.existsSync(path.join(dir, 'strip.jpg'))) return 'strip.jpg';
+  return p + 'strip.jpg';
+}
+function rewindCoupleFor(sid) {
+  if (!sid) return;
+  if (fs.existsSync(sessionDir(sid))) updateMetaFor(sid, { cancelled: true, cancelledAt: new Date().toISOString() });
+  const c = coupleNumOf(sid);
+  if (c && coupleCounter.next === c + 1) {
+    coupleCounter.next = c;
+    saveCouples();
+    log('Couple counter rewound to Couple', c, 'after cancelling', sid);
+  }
+}
 let cmdCounter = 0;
 const videoSeq = new Map();
 const lights = new Lights({ log, scriptsDir: path.join(ROOT, 'scripts') });
@@ -623,7 +649,7 @@ let watchdog = null, inactivityTimer = null, doneTimer = null, nextShotTimer = n
 
 function publicState() {
   return {
-    phase: state.phase, sessionId: state.sessionId, shot: state.shot, totalShots: 4, prompt: state.prompt,
+    phase: state.phase, sessionId: state.sessionId, queueNo: state.queueNo || null, shot: state.shot, totalShots: 4, prompt: state.prompt,
     lang: state.lang, question: state.question, totalQuestions: 5, promptZh: state.promptZh || '',
     message: state.message, reactions: state.reactions, previewIndex: state.previewIndex, selected: state.selected,
     stripUrl: state.stripUrl, photos: state.photos, displayOnline: displayOnline(), cameraOk: cameraStatus.ok,
@@ -658,9 +684,10 @@ function writeSessionMeta(extra = {}) {
   try { fs.writeFileSync(file, JSON.stringify(meta, null, 2)); } catch (e) { log('Could not write session.json:', e.message); }
 }
 
-function newSessionId() {
+function newSessionId(coupleNo) {
   const d = new Date(); const p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}_${crypto.randomBytes(2).toString('hex')}`;
+  const ts = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}_${crypto.randomBytes(2).toString('hex')}`;
+  return coupleNo ? `couple_${coupleNo}_${ts}` : ts;
 }
 
 function clearTimer(t) { if (t) clearTimeout(t); return null; }
@@ -707,7 +734,7 @@ function resetToIdle(message = '') {
   nextShotTimer = clearTimer(nextShotTimer);
   if (state.pendingCmd) sendToDisplay({ cmd: 'abort', cmdId: state.pendingCmd.cmdId });
   if (state.sessionId) writeSessionMeta({ endedAt: new Date().toISOString(), completed: !!state.stripUrl });
-  setState({ phase: 'idle', sessionId: null, shot: 0, question: 0, prompt: '', promptZh: '', message, reactions: [], previewIndex: -1, selected: -1, stripUrl: null, photos: [], shareToken: null, printStatus: 'off', printCopies: 0, printAuto: false, pendingCmd: null });
+  setState({ phase: 'idle', sessionId: null, queueNo: null, shot: 0, question: 0, prompt: '', promptZh: '', message, reactions: [], previewIndex: -1, selected: -1, stripUrl: null, photos: [], shareToken: null, printStatus: 'off', printCopies: 0, printAuto: false, pendingCmd: null });
 }
 
 function issueCommand(cmd, timeoutMs, onTimeout) {
@@ -732,6 +759,7 @@ function armWatchdog(cmdId, cmd, timeoutMs, onTimeout) {
 
 function failSession(msg) {
   log('Session ended:', msg);
+  if (state.sessionId && !state.stripUrl) rewindCoupleFor(state.sessionId);
   resetToIdle(msg);
 }
 
@@ -788,7 +816,7 @@ function startPrint(copies, auto) {
     log('Printing', copies, 'copies for', sid, auto ? '(automatic default)' : '', '(direct)');
     writeSessionMeta({ printAuto: !!auto });
     setState({ printStatus: 'printing', printCopies: copies, printAuto: !!auto });
-    directPrint(path.join(sessionDir(sid), 'strip.jpg'), copies, settings.print.layout, `ScareBooth ${sid}`).then(sheets => {
+    directPrint(path.join(sessionDir(sid), stripFileOf(sid)), copies, settings.print.layout, `ScareBooth ${sid}`).then(sheets => {
       addPrints(sheets);
       updateMetaFor(sid, { prints: copies, printedSheets: sheets });
       if (state.sessionId === sid) setState({ printStatus: 'printed' });
@@ -865,12 +893,15 @@ function handleControl(body) {
   const a = body.action;
   switch (a) {
     case 'begin': {
-      // the guests picked a language on the iPad: show the instructions in it, then wait for Start
+      // the guests entered their queue number (if enabled) and tapped Start: show the instructions, then wait for Start
       if (state.phase === 'done') resetToIdle('');
       if (state.phase === 'intro') { broadcast('state', publicState()); return { ok: true }; } // pressed twice: already on the instructions
       if (state.phase !== 'idle') return { ok: false, error: 'A session is already in progress.' };
       if (!displayOnline()) return { ok: false, error: 'The booth screen isn’t connected yet. Please ask a staff member.' };
-      setState({ phase: 'intro', lang: ['en', 'zh'].includes(body.lang) ? body.lang : 'both', message: '' });
+      const rawQ = body.queueNo != null && body.queueNo !== '' ? parseInt(body.queueNo, 10) : null;
+      const validQ = Number.isInteger(rawQ) && rawQ >= 1 && rawQ <= 9999 ? rawQ : null;
+      if (settings.flow.askQueueNo && !validQ) return { ok: false, error: 'Please key in your queue number first · 请先输入您的排队号码' };
+      setState({ phase: 'intro', queueNo: validQ, lang: ['en', 'zh'].includes(body.lang) ? body.lang : 'both', message: '' });
       return { ok: true };
     }
     case 'back':
@@ -890,13 +921,18 @@ function handleControl(body) {
     case 'accept': {
       if (state.phase !== 'warning') return { ok: false, error: 'Not on the warning screen.' };
       if (!displayOnline()) { resetToIdle('The booth screen isn’t connected. Please ask a staff member for help.'); return { ok: false, error: 'Display offline' }; }
-      const id = newSessionId();
+      const coupleNo = state.queueNo || Math.max(1, coupleCounter.next || 1);
+      const id = newSessionId(coupleNo);
+      coupleCounter.next = coupleNo + 1;
+      coupleCounter.lastCouple = coupleNo;
+      coupleCounter.lastSid = id;
+      saveCouples();
       fs.mkdirSync(path.join(sessionDir(id), 'thumbs'), { recursive: true });
       state.sessionId = id; state.photos = []; state.reactions = []; state.stripUrl = null; state.selected = -1;
       state.shareToken = newShareToken(); state.printStatus = 'off'; state.printCopies = 0;
       shareTokens.set(state.shareToken, id);
       retryCount = 0;
-      writeSessionMeta({ startedAt: new Date().toISOString(), lang: state.lang, questions: state.lang === 'both' ? settings.questions : settings.questions[state.lang], warningAccepted: true, shareToken: state.shareToken });
+      writeSessionMeta({ coupleNo, queueNo: state.queueNo || null, startedAt: new Date().toISOString(), lang: state.lang, questions: state.lang === 'both' ? settings.questions : settings.questions[state.lang], warningAccepted: true, shareToken: state.shareToken });
       log('Session started', id, 'language', state.lang);
       startShot(0);
       return { ok: true };
@@ -930,6 +966,7 @@ function handleControl(body) {
       return { ok: true };
     case 'cancel':
       log('Session cancelled', state.sessionId || '-');
+      if (state.sessionId) rewindCoupleFor(state.sessionId);
       resetToIdle('');
       return { ok: true };
     case 'ping':
@@ -999,8 +1036,8 @@ function handleDisplayReport(body) {
     return { ok: true };
   }
   if (r.type === 'shotDone') {
-    const shot = state.shot;
-    const photos = state.photos.slice(); photos[shot - 1] = sessionUrl(state.sessionId, `photo${shot}.jpg`);
+    const shot = state.shot, pfx = couplePrefix(state.sessionId);
+    const photos = state.photos.slice(); photos[shot - 1] = sessionUrl(state.sessionId, `${pfx}photo${shot}.jpg`);
     retryCount = 0;
     setState({ photos });
     writeSessionMeta();
@@ -1009,10 +1046,10 @@ function handleDisplayReport(body) {
     return { ok: true };
   }
   if (r.type === 'reactionsDone') {
-    const n = Math.max(0, Math.min(40, r.count | 0));
+    const n = Math.max(0, Math.min(40, r.count | 0)), pfx = couplePrefix(state.sessionId);
     const reactions = [];
     for (let i = 1; i <= n; i++) {
-      const f = `reaction_${String(i).padStart(2, '0')}.jpg`;
+      const f = `${pfx}reaction_${String(i).padStart(2, '0')}.jpg`;
       reactions.push({ url: sessionUrl(state.sessionId, f), thumb: sessionUrl(state.sessionId, 'thumbs/' + f), file: f, t: (r.offsets || [])[i - 1] ?? null });
     }
     const photos = state.photos.slice(); photos[3] = null;
@@ -1040,7 +1077,7 @@ function handleDisplayReport(body) {
     return { ok: true };
   }
   if (r.type === 'stripDone') {
-    const stripUrl = sessionUrl(state.sessionId, 'strip.jpg');
+    const stripUrl = sessionUrl(state.sessionId, stripFileOf(state.sessionId));
     const photos = state.photos.slice(); photos[3] = state.reactions[state.selected].url;
     const ask = settings.print.enabled && settings.print.askGuests;
     setState({ phase: 'done', stripUrl, photos, message: '', printStatus: ask ? 'ask' : 'off', printCopies: 0, printAuto: false });
@@ -1235,13 +1272,13 @@ async function route(req, res) {
     const sid = url.searchParams.get('session') || '';
     const name = url.searchParams.get('name') || '';
     if (!/^[\w-]+$/.test(sid) || !fs.existsSync(sessionDir(sid))) return json(res, 400, { ok: false, error: 'Unknown session' });
-    if (!/^((thumbs\/)?(photo[1-4]|reaction_\d{2}|strip)|candidates\/photo[1-3]_\d{2})\.jpg$/.test(name)) return json(res, 400, { ok: false, error: 'Bad file name' });
+    if (!/^((thumbs\/)?((couple_\d+_)?(photo[1-4]|reaction_\d{2}|strip))|candidates\/(couple_\d+_)?photo[1-3]_\d{2})\.jpg$/.test(name)) return json(res, 400, { ok: false, error: 'Bad file name' });
     const buf = await readBody(req, 40 * 1024 * 1024);
     if (buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(res, 400, { ok: false, error: 'Not a JPEG' });
     const dest = path.join(sessionDir(sid), name);
     await fsp.mkdir(path.dirname(dest), { recursive: true });
-    if (name === 'strip.jpg' && url.searchParams.get('edited') === '1') {
-      const orig = path.join(sessionDir(sid), 'strip_original.jpg');
+    if (/^(couple_\d+_)?strip\.jpg$/.test(name) && url.searchParams.get('edited') === '1') {
+      const orig = path.join(sessionDir(sid), `${couplePrefix(sid)}strip_original.jpg`);
       if (!fs.existsSync(orig) && fs.existsSync(dest)) await fsp.copyFile(dest, orig);
       let picks = []; try { picks = JSON.parse(url.searchParams.get('picks') || '[]').map(v => str(v, 80)).slice(0, 4); } catch (_) {}
       updateMetaFor(sid, m => ({ stripEdited: { at: new Date().toISOString(), photos: picks } }));
@@ -1258,7 +1295,8 @@ async function route(req, res) {
     const key = sid + '.' + ext, expected = videoSeq.get(key) || 0;
     if (seq !== expected) return json(res, 409, { ok: false, error: `Video piece ${seq} arrived out of order (expected ${expected})` });
     const buf = await readBody(req, 200 * 1024 * 1024);
-    await fsp[seq === 0 ? 'writeFile' : 'appendFile'](path.join(sessionDir(sid), 'interaction.' + ext), buf);
+    const pfx = couplePrefix(sid), vfile = pfx ? `${pfx}video.${ext}` : `interaction.${ext}`;
+    await fsp[seq === 0 ? 'writeFile' : 'appendFile'](path.join(sessionDir(sid), vfile), buf);
     videoSeq.set(key, seq + 1);
     return json(res, 200, { ok: true });
   }
@@ -1266,10 +1304,11 @@ async function route(req, res) {
     if (!adminAllowed(req)) return forbidden(res);
     const sid = url.searchParams.get('session') || '', ext = url.searchParams.get('ext') === 'mp4' ? 'mp4' : 'webm';
     if (!/^[\w-]+$/.test(sid)) return json(res, 400, { ok: false, error: 'Bad session' });
-    const f = path.join(sessionDir(sid), 'interaction.' + ext);
+    const pfx = couplePrefix(sid), vfile = pfx ? `${pfx}video.${ext}` : `interaction.${ext}`;
+    const f = path.join(sessionDir(sid), vfile);
     let bytes = 0; try { bytes = (await fsp.stat(f)).size; } catch (_) {}
     videoSeq.delete(sid + '.' + ext);
-    if (bytes) { updateMetaFor(sid, { video: { file: 'interaction.' + ext, bytes } }); log('Session video saved:', sid, Math.round(bytes / 1024 / 1024 * 10) / 10, 'MB'); }
+    if (bytes) { updateMetaFor(sid, { video: { file: vfile, bytes } }); log('Session video saved:', sid, vfile, Math.round(bytes / 1024 / 1024 * 10) / 10, 'MB'); }
     return json(res, 200, { ok: true, bytes });
   }
   // ---- lights ----
@@ -1413,15 +1452,29 @@ async function route(req, res) {
       return json(res, 200, { ok: true, default: data.default || '', printers });
     } catch (e) { return json(res, 200, { ok: false, error: e.message, printers: [] }); }
   }
+  if (p === '/api/print-queue' && (req.method === 'GET' || req.method === 'POST')) {
+    try {
+      const body = req.method === 'POST' ? await readJson(req) : {};
+      const action = req.method === 'POST' ? (body.action === 'clear' ? 'clear' : 'delete') : 'list';
+      const args = ['-Action', action, '-Printer', String(body.printer ?? settings.print.printerName ?? '')];
+      if (action === 'delete') args.push('-JobId', String(parseInt(body.jobId, 10) || 0));
+      const out = await runPowerShell('print-queue.ps1', args, 15000);
+      const data = JSON.parse(out.slice(out.indexOf('{')));
+      if (data.error) return json(res, 500, { ok: false, error: data.error });
+      if (req.method === 'POST') log('Print queue', action, action === 'delete' ? '#' + body.jobId : '(all)', 'on', data.printer || 'default printer');
+      return json(res, 200, { ok: true, ...data });
+    } catch (e) { return json(res, 200, { ok: false, error: e.message, jobs: [] }); }
+  }
   if (p === '/api/admin/reprint' && req.method === 'POST') {
     const body = await readJson(req);
     const sid = String(body.sessionId || '');
     const copies = Number(body.copies);
-    if (!/^[\w-]+$/.test(sid) || !fs.existsSync(path.join(sessionDir(sid), 'strip.jpg'))) return json(res, 404, { ok: false, error: 'That session has no strip.' });
+    const sfile = /^[\w-]+$/.test(sid) && fs.existsSync(sessionDir(sid)) ? stripFileOf(sid) : 'strip.jpg';
+    if (!/^[\w-]+$/.test(sid) || !fs.existsSync(path.join(sessionDir(sid), sfile))) return json(res, 404, { ok: false, error: 'That session has no strip.' });
     if (!Number.isInteger(copies) || copies < 1 || copies > 20) return json(res, 400, { ok: false, error: 'Choose 1–20 copies.' });
     if (settings.print.method === 'direct') {
       log('Reprint requested for', sid, copies, 'copies (direct)');
-      directPrint(path.join(sessionDir(sid), 'strip.jpg'), copies, settings.print.layout, `ScareBooth reprint ${sid}`).then(sheets => {
+      directPrint(path.join(sessionDir(sid), sfile), copies, settings.print.layout, `ScareBooth reprint ${sid}`).then(sheets => {
         addPrints(sheets);
         updateMetaFor(sid, m => ({ reprints: (m.reprints || 0) + copies }));
         printNotice(true, `Reprinted ${copies} for ${sid}`); broadcastStatus();
@@ -1431,7 +1484,7 @@ async function route(req, res) {
     if (state.phase === 'shooting' || state.phase === 'composing') return json(res, 409, { ok: false, error: 'A guest is taking photos right now — try again when they finish.' });
     const jobId = 'r' + (++reprintCounter);
     reprintJobs.set(jobId, sid);
-    if (!sendToDisplay({ cmd: 'reprint', jobId, copies, stripUrl: sessionUrl(sid, 'strip.jpg'), layout: settings.print.layout })) {
+    if (!sendToDisplay({ cmd: 'reprint', jobId, copies, stripUrl: sessionUrl(sid, sfile), layout: settings.print.layout })) {
       reprintJobs.delete(jobId);
       return json(res, 409, { ok: false, error: 'The booth display isn’t open, so nothing can print. Open the display first.' });
     }
@@ -1440,52 +1493,88 @@ async function route(req, res) {
   }
   if (p === '/api/admin/restart-link' && req.method === 'POST') { tunnel.restarts = 0; startTunnel(); return json(res, 200, { ok: true }); }
   if (p === '/api/admin/reset-prints' && req.method === 'POST') { printCounter = { total: 0 }; addPrints(0); broadcastStatus(); return json(res, 200, { ok: true }); }
-  if (p === '/api/admin/cancel' && req.method === 'POST') { resetToIdle('Session cancelled by staff.'); return json(res, 200, { ok: true }); }
+  if (p === '/api/admin/cancel' && req.method === 'POST') {
+    if (state.sessionId) rewindCoupleFor(state.sessionId);
+    resetToIdle('Session cancelled by staff.');
+    broadcastStatus();
+    return json(res, 200, { ok: true, nextCouple: coupleCounter.next });
+  }
+  if (p === '/api/admin/couple' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (body.action === 'cancelLast') {
+      if (coupleCounter.lastSid && fs.existsSync(sessionDir(coupleCounter.lastSid))) {
+        updateMetaFor(coupleCounter.lastSid, { cancelled: true, cancelledAt: new Date().toISOString() });
+      }
+      coupleCounter.next = Math.max(1, (coupleCounter.next || 1) - 1);
+      saveCouples();
+      log('Couple counter stepped back to Couple', coupleCounter.next, '(previous files kept)');
+    } else if (body.next !== undefined) {
+      const n = Math.round(clamp(body.next, 1, 99999, coupleCounter.next || 1));
+      coupleCounter.next = n;
+      saveCouples();
+      log('Couple counter set to Couple', n);
+    }
+    broadcastStatus();
+    return json(res, 200, { ok: true, nextCouple: coupleCounter.next });
+  }
   if (p === '/api/status' && req.method === 'GET') return json(res, 200, statusPayload());
   if (p === '/api/admin/session-photos' && req.method === 'GET') {
     if (!adminAllowed(req)) return forbidden(res);
     const sid = url.searchParams.get('id') || '';
     if (!/^[\w-]+$/.test(sid) || !fs.existsSync(sessionDir(sid))) return json(res, 404, { ok: false, error: 'Unknown session' });
-    const dir = sessionDir(sid);
+    const dir = sessionDir(sid), pfx = couplePrefix(sid);
     const ls = async d => { try { return (await fsp.readdir(path.join(dir, d))).sort(); } catch (_) { return []; } };
     const top = await ls(''), cands = await ls('candidates');
     let meta = {}; try { meta = JSON.parse(await fsp.readFile(path.join(dir, 'session.json'), 'utf8')); } catch (_) {}
     const base = u => (u ? String(u).split('?')[0].split('/').pop() : null);
     const slots = [1, 2, 3].map(n => {
-      const files = [...(top.includes(`photo${n}.jpg`) ? [`photo${n}.jpg`] : []), ...cands.filter(f => new RegExp(`^photo${n}_\\d{2}\\.jpg$`).test(f)).map(f => 'candidates/' + f)];
+      const mainPhoto = top.find(f => f === `${pfx}photo${n}.jpg` || f === `photo${n}.jpg`);
+      const files = [...(mainPhoto ? [mainPhoto] : []), ...cands.filter(f => new RegExp(`^(couple_\\d+_)?photo${n}_\\d{2}\\.jpg$`).test(f)).map(f => 'candidates/' + f)];
       const edited = meta.stripEdited && meta.stripEdited.photos && meta.stripEdited.photos[n - 1];
       return { files, current: files.includes(edited) ? edited : files[0] || null };
     });
-    const reactions = top.filter(f => /^reaction_\d{2}\.jpg$/.test(f));
+    const reactions = top.filter(f => /^(couple_\d+_)?reaction_\d{2}\.jpg$/.test(f));
     const editedR = meta.stripEdited && meta.stripEdited.photos && meta.stripEdited.photos[3];
     const metaR = base(meta.photos && meta.photos[3]) || (meta.selected >= 0 && meta.reactions && meta.reactions[meta.selected] ? base(meta.reactions[meta.selected].url) : null) || meta.autoSelectedReaction;
     slots.push({ files: reactions, current: reactions.includes(editedR) ? editedR : reactions.includes(metaR) ? metaR : reactions[0] || null });
-    return json(res, 200, { ok: true, id: sid, base: sessionUrl(sid, ''), slots, hasOriginal: top.includes('strip_original.jpg') });
+    const origName = top.includes(`${pfx}strip_original.jpg`) ? `${pfx}strip_original.jpg` : 'strip_original.jpg';
+    return json(res, 200, { ok: true, id: sid, base: sessionUrl(sid, ''), stripFile: stripFileOf(sid), slots, hasOriginal: top.includes(origName) });
   }
   if (p === '/api/admin/restore-strip' && req.method === 'POST') {
     if (!adminAllowed(req)) return forbidden(res);
     const sid = String((await readJson(req)).sessionId || '');
-    const orig = path.join(sessionDir(sid), 'strip_original.jpg');
-    if (!/^[\w-]+$/.test(sid) || !fs.existsSync(orig)) return json(res, 404, { ok: false, error: 'No original strip saved for that session.' });
-    await fsp.copyFile(orig, path.join(sessionDir(sid), 'strip.jpg'));
+    if (!/^[\w-]+$/.test(sid) || !fs.existsSync(sessionDir(sid))) return json(res, 404, { ok: false, error: 'Unknown session.' });
+    const pfx = couplePrefix(sid);
+    const orig = fs.existsSync(path.join(sessionDir(sid), `${pfx}strip_original.jpg`)) ? path.join(sessionDir(sid), `${pfx}strip_original.jpg`) : path.join(sessionDir(sid), 'strip_original.jpg');
+    if (!fs.existsSync(orig)) return json(res, 404, { ok: false, error: 'No original strip saved for that session.' });
+    await fsp.copyFile(orig, path.join(sessionDir(sid), stripFileOf(sid)));
     updateMetaFor(sid, m => ({ stripEdited: null }));
     log('Strip restored to the original for', sid);
     return json(res, 200, { ok: true });
   }
   if (p === '/api/sessions' && req.method === 'GET') {
-    const ids = (await fsp.readdir(SESSIONS_DIR)).filter(f => /^[\w-]+$/.test(f)).sort().reverse().slice(0, 300);
+    const rawIds = (await fsp.readdir(SESSIONS_DIR)).filter(f => /^[\w-]+$/.test(f));
+    const withTime = await Promise.all(rawIds.map(async id => {
+      try { const st = await fsp.stat(sessionDir(id)); return st.isDirectory() ? { id, t: st.mtimeMs } : null; } catch (_) { return null; }
+    }));
+    const ids = withTime.filter(Boolean).sort((a, b) => b.t - a.t).slice(0, 300).map(x => x.id);
     const out = [];
     for (const id of ids) {
       const dir = sessionDir(id);
       let files = []; try { files = await fsp.readdir(dir); } catch (_) { continue; }
+      const sfile = files.find(f => /^(couple_\d+_)?strip\.jpg$/.test(f));
+      const vfile = files.find(f => /^(couple_\d+_video|interaction)\.(mp4|webm)$/.test(f));
+      let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')); } catch (_) {}
       out.push({
-        id, strip: files.includes('strip.jpg') ? sessionUrl(id, 'strip.jpg') : null,
-        photos: files.filter(f => /^photo\d\.jpg$/.test(f)).length, reactions: files.filter(f => /^reaction_\d+\.jpg$/.test(f)).length,
-        video: files.find(f => /^interaction\.(mp4|webm)$/.test(f)) ? sessionUrl(id, files.find(f => /^interaction\.(mp4|webm)$/.test(f))) : null,
-        folder: dir, prints: (() => { try { const m = JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')); return (m.prints || 0) + (m.reprints || 0); } catch (_) { return 0; } })(),
+        id, coupleNo: meta.coupleNo || coupleNumOf(id) || null, cancelled: !!meta.cancelled,
+        strip: sfile ? sessionUrl(id, sfile) : null,
+        photos: files.filter(f => /^(couple_\d+_)?photo\d\.jpg$/.test(f)).length,
+        reactions: files.filter(f => /^(couple_\d+_)?reaction_\d+\.jpg$/.test(f)).length,
+        video: vfile ? sessionUrl(id, vfile) : null,
+        folder: dir, prints: (meta.prints || 0) + (meta.reprints || 0),
       });
     }
-    return json(res, 200, { ok: true, dataDir: DATA_DIR, sessionsDir: SESSIONS_DIR, sessions: out });
+    return json(res, 200, { ok: true, dataDir: DATA_DIR, sessionsDir: SESSIONS_DIR, nextCouple: coupleCounter.next || 1, sessions: out });
   }
 
   // ---- Media ---------------------------------------------------------------
@@ -1494,10 +1583,11 @@ async function route(req, res) {
     // Other devices may only see the session in progress (the iPad's reaction picker); everything else is PC-only.
     const sidReq = p.split('/')[2];
     const rel = p.split('/').slice(3).join('/');
-    if (!adminAllowed(req) && (sidReq !== state.sessionId || !/^((thumbs\/)?(photo[1-4]|reaction_\d{2})|strip)\.jpg$/.test(rel))) return forbidden(res);
+    if (!adminAllowed(req) && (sidReq !== state.sessionId || !/^((thumbs\/)?(couple_\d+_)?(photo[1-4]|reaction_\d{2})|(couple_\d+_)?strip)\.jpg$/.test(rel))) return forbidden(res);
     const fp = safeJoin(SESSIONS_DIR, p.slice('/sessions/'.length));
     if (!fp) return notFound(res);
-    const dl = url.searchParams.get('download') ? `ScareBooth_${path.basename(path.dirname(fp))}_${path.basename(fp)}` : null;
+    const fname = path.basename(fp);
+    const dl = url.searchParams.get('download') ? (/^couple_\d+_/.test(fname) ? fname : `ScareBooth_${path.basename(path.dirname(fp))}_${fname}`) : null;
     return serveFile(req, res, fp, { download: dl, cache: 'private, max-age=3600' });
   }
   if (p.startsWith('/media/scares/')) { const fp = safeJoin(SCARES_DIR, p.slice(14)); return fp ? serveFile(req, res, fp) : notFound(res); }
@@ -1523,10 +1613,10 @@ function serveShare(req, res, url, p) {
     }
     return sharePage(res, sid, token);
   }
-  if (!/^(strip|photo[1-3]|reaction_\d{2})\.jpg$/.test(file)) return notFound(res);
+  if (!/^(couple_\d+_)?(strip|photo[1-3]|reaction_\d{2})\.jpg$/.test(file)) return notFound(res);
   const slug = String(settings.strip.title || 'ScareBooth').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'ScareBooth';
-  const dl = url.searchParams.get('download') ? `${slug}_${sid.slice(0, 10)}_${file}` : null;
-  return serveFile(req, res, path.join(sessionDir(sid), file), { download: dl, cache: file === 'strip.jpg' ? 'no-cache' : 'private, max-age=3600' });
+  const dl = url.searchParams.get('download') ? (/^couple_\d+_/.test(file) ? `${slug}_${file}` : `${slug}_${sid.slice(0, 10)}_${file}`) : null;
+  return serveFile(req, res, path.join(sessionDir(sid), file), { download: dl, cache: /^(couple_\d+_)?strip\.jpg$/.test(file) ? 'no-cache' : 'private, max-age=3600' });
 }
 
 function htmlEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -1536,8 +1626,8 @@ function htmlEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&
  * So: on HTTPS, open the phone's share sheet with the picture (Save Image); in in-app browsers and on iPhone/iPad,
  * show the strip full screen so it can be pressed and held to save; elsewhere keep the normal download.
  */
-function saveScript(token, T) {
-  const src = `/d/${token}/strip.jpg`;
+function saveScript(token, T, file) {
+  const src = `/d/${token}/${file}`;
   return `<div id="viewer" role="dialog"><img src="${src}" alt=""><p>${T.hold}</p><button type="button" id="vclose">${T.close}</button></div>
 <script>(function(){
   var btn=document.getElementById('dl'),viewer=document.getElementById('viewer'),file=null,ua=navigator.userAgent;
@@ -1573,7 +1663,8 @@ function sharePage(res, sid, token) {
     const files = fs.existsSync(sessionDir(sid)) ? fs.readdirSync(sessionDir(sid)) : [];
     let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(sessionDir(sid), 'session.json'), 'utf8')); } catch (_) {}
     const pick = meta.autoSelectedReaction || (Array.isArray(meta.reactions) && meta.selected >= 0 && meta.reactions[meta.selected] ? meta.reactions[meta.selected].file : null);
-    const singles = ['photo1.jpg', 'photo2.jpg', 'photo3.jpg', pick].filter(f => f && files.includes(f));
+    const sfile = files.find(f => /^(couple_\d+_)?strip\.jpg$/.test(f));
+    const singles = [1, 2, 3].map(n => files.find(f => new RegExp(`^(couple_\\d+_)?photo${n}\\.jpg$`).test(f))).concat([pick]).filter(f => f && files.includes(f));
     // in the language the guests chose at the booth
     const zh = meta.lang === 'zh', both = !meta.lang || meta.lang === 'both';
     const TZ = {
@@ -1588,8 +1679,8 @@ function sharePage(res, sid, token) {
     };
     const T = zh ? TZ : !both ? TE : Object.fromEntries(Object.keys(TE).map(k => [k, k === 'howto' || k === 'wifi' || k === 'making' || k === 'hold' ? `${TE[k]}<br>${TZ[k]}` : `${TE[k]} · ${TZ[k]}`]));
     body = `<div class="eyebrow">${T.eyebrow}</div><div class="logo">${title}</div>` +
-      (files.includes('strip.jpg') ? `<img class="strip" src="/d/${token}/strip.jpg" alt="${T.alt}">
-      <a class="btn" id="dl" href="/d/${token}/strip.jpg?download=1" download>${T.dl}</a>` + saveScript(token, T) : `<p>${T.making}</p>`) +
+      (sfile ? `<img class="strip" src="/d/${token}/${sfile}" alt="${T.alt}">
+      <a class="btn" id="dl" href="/d/${token}/${sfile}?download=1" download>${T.dl}</a>` + saveScript(token, T, sfile) : `<p>${T.making}</p>`) +
       (singles.length ? `<h2>${T.singles}</h2><div class="grid">${singles.map(f => `<img src="/d/${token}/${f}" alt="">`).join('')}</div>` : '');
   }
   res.writeHead(sid ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });

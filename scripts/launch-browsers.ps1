@@ -4,11 +4,12 @@ param([int]$Port = 8080)
 #   - (only if SCAREBOOTH_AUTO_DISPLAY=1) the booth display in a full-screen kiosk window
 $ErrorActionPreference = 'SilentlyContinue'
 $base = "http://localhost:$Port"
+$check = "http://127.0.0.1:$Port"
 
 # 1) wait for the server (up to 60 s)
 $up = $false
 for ($i = 0; $i -lt 120; $i++) {
-  try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$base/api/state" | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 500 }
+  try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$check/api/state" | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 500 }
 }
 if (-not $up) {
   Add-Type -AssemblyName PresentationFramework
@@ -23,7 +24,7 @@ if ($env:SCAREBOOTH_AUTO_DISPLAY -ne '1') { Start-Process "$base/admin"; exit 0 
 
 # A display window is already connected (ScareBooth was started twice): just open the console.
 try {
-  $st = Invoke-RestMethod -UseBasicParsing -TimeoutSec 3 "$base/api/status"
+  $st = Invoke-RestMethod -UseBasicParsing -TimeoutSec 3 "$check/api/status"
   if ($st.clients.display -gt 0) { Start-Process "$base/admin"; exit 0 }
 } catch {}
 
