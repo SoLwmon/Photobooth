@@ -132,6 +132,8 @@
   const STRINGS = {
     en: {
       chooseLang: 'Choose your language', english: 'English', chinese: '中文',
+      enterQueue: 'Enter your queue number', enterQueueHint: 'Key in your queue number above to start',
+      queueBadge: 'Queue #{n}', clearKey: 'Clear',
       pressStart: 'Press Start on the iPad to begin', pickLang: 'Choose your language on the iPad to begin',
       howItWorks: 'How it works', start: 'Start', back: 'Back', readBigScreen: 'Read how it works on the big screen',
       readyWhenYouAre: 'Press Start when you’re ready', introDisplayCta: 'Press Start on the iPad when you’re ready',
@@ -156,6 +158,8 @@
     },
     zh: {
       chooseLang: '请选择语言', english: 'English', chinese: '中文',
+      enterQueue: '请输入您的排队号码', enterQueueHint: '请先在上方输入排队号码以开始',
+      queueBadge: '排队号 #{n}', clearKey: '清除',
       pressStart: '点击 iPad 开始', pickLang: '请在 iPad 上选择语言开始',
       howItWorks: '玩法说明', start: '开始', back: '返回', readBigScreen: '请看大屏幕上的玩法说明',
       readyWhenYouAre: '准备好了就按“开始”', introDisplayCta: '准备好了，请在 iPad 上按“开始”',

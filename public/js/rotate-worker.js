@@ -7,7 +7,7 @@ self.onmessage = async ({ data }) => {
   if (data && data.go) { goAt = data.at; return; }
   const { readable, writable, rot, outW, outH } = data;
   const canvas = new OffscreenCanvas(outW, outH);
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
   const side = rot === 90 || rot === 270;
   const transformer = new TransformStream({
     transform(frame, controller) {

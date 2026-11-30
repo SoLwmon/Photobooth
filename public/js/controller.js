@@ -5,6 +5,53 @@
 
   let state = null, settings = null, connected = false;
   let localPreview = -1, pending = false, doneTick = null;
+  let queueDigits = '';
+
+  function askQueue() { return !settings || !settings.flow || (settings.flow.askQueueNo !== false && settings.flow.askQueueNumber !== false); }
+  function parsedQueue() { const n = parseInt(queueDigits, 10); return Number.isFinite(n) && n >= 1 && n <= 9999 ? n : 0; }
+  function fmtQueue(n) { return n >= 1000 ? String(n) : String(n).padStart(3, '0'); }
+  function renderQueue() {
+    const on = askQueue();
+    document.body.classList.toggle('has-queue', on);
+    if ($('#queueCard')) $('#queueCard').hidden = !on;
+    if ($('#queueBox')) $('#queueBox').hidden = !on;
+    const disp = $('#queueDisplay');
+    if (disp) {
+      const n = parsedQueue();
+      if (n > 0) { disp.textContent = '#' + fmtQueue(n); disp.classList.remove('empty'); }
+      else if (queueDigits.length) { disp.textContent = '#' + queueDigits.padEnd(3, '—'); disp.classList.add('empty'); }
+      else { disp.textContent = '# — — —'; disp.classList.add('empty'); }
+    }
+    const badge = $('#introQueueBadge');
+    if (badge) {
+      const sq = state && state.queueNo;
+      badge.hidden = !sq;
+      badge.textContent = sq ? `QUEUE #${fmtQueue(sq)} · 排队号 #${fmtQueue(sq)}` : '';
+    }
+    updateStatus();
+  }
+  function pushQueueKey(k) {
+    if (k === 'clear') queueDigits = '';
+    else if (k === 'back') queueDigits = queueDigits.slice(0, -1);
+    else if (/^\d$/.test(k) && queueDigits.length < 4) {
+      const next = queueDigits + k;
+      if (parseInt(next, 10) <= 9999) queueDigits = next;
+    }
+    renderQueue();
+  }
+  if ($('#queuePad')) {
+    $('#queuePad').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-qkey]');
+      if (b) { e.preventDefault(); pushQueueKey(b.dataset.qkey); }
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!state || state.phase !== 'idle' || !askQueue() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^\d$/.test(e.key)) { e.preventDefault(); pushQueueKey(e.key); }
+    else if (e.key === 'Backspace') { e.preventDefault(); pushQueueKey('back'); }
+    else if (e.key === 'Escape') { e.preventDefault(); pushQueueKey('clear'); }
+    else if (e.key === 'Enter' && parsedQueue() >= 1 && $('#beginBtn') && !$('#beginBtn').disabled) { e.preventDefault(); $('#beginBtn').click(); }
+  });
 
   function toast(msg, ms = 4000) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('on');
@@ -32,7 +79,13 @@
     e.preventDefault();
     const a = b.dataset.action;
     if (a === 'cancel' && !confirm('End this session? Photos taken so far stay saved on the PC.')) return;
-    act(a, b.dataset.lang ? { lang: b.dataset.lang } : {}, b);
+    const extra = b.dataset.lang ? { lang: b.dataset.lang } : {};
+    if (a === 'begin' && askQueue()) {
+      const qn = parsedQueue();
+      if (!qn) { toast('Please key in your queue number first · 请先输入您的排队号码'); return; }
+      extra.queueNo = qn;
+    }
+    act(a, extra, b);
   });
 
   // ---- choose screen
@@ -77,7 +130,11 @@
     clearInterval(doneTick); doneTick = null;
 
     switch (phase) {
-      case 'idle': showScreen('s-idle'); $('#idleNote').dataset.msg = s.message || ''; break;
+      case 'idle':
+        if (prev && prev.phase !== 'idle' && prev.phase !== 'intro') queueDigits = '';
+        showScreen('s-idle');
+        $('#idleNote').dataset.msg = s.message || '';
+        break;
       case 'intro': {
         showScreen('s-intro'); break;
       }
@@ -149,17 +206,18 @@
     let msg = tr(!connected ? 'reconnecting' : !state || !state.displayOnline ? 'displayOffline' : !state.cameraOk ? 'cameraNotReady' : 'ready');
     pill.className = 'pill ' + (ok ? 'ok' : 'bad');
     txt.textContent = msg;
-    for (const b of $$('.lang-btn')) b.disabled = !ok || pending;
+    const needQueue = askQueue() && parsedQueue() < 1;
+    for (const b of $$('.lang-btn')) b.disabled = !ok || pending || needQueue;
     if ($('#startBtn')) $('#startBtn').disabled = !ok || pending;
     // tell guests why Start is greyed out (the iPad lost its connection to the booth)
     $('#introNote').textContent = ok ? '' : tr(!connected ? 'reconnecting' : !state || !state.displayOnline ? 'displayOffline' : 'cameraNotReady', 'both');
     const note = $('#idleNote');
-    note.textContent = !ok ? tr('gettingReady', 'both') : (note.dataset.msg || '');
+    note.textContent = !ok ? tr('gettingReady', 'both') : (note.dataset.msg || (needQueue ? tr('enterQueueHint', 'both') : ''));
   }
 
   SB.connect('controller', {
-    settings: (p) => { settings = p.settings; SB.applyTheme(settings); SB.loveParticles($('#love'), 12); if (state) render(state); },
-    state: render,
+    settings: (p) => { settings = p.settings; SB.applyTheme(settings); SB.loveParticles($('#love'), 12); renderQueue(); if (state) render(state); },
+    state: (s) => { render(s); renderQueue(); },
     connection: (on) => { connected = on; updateStatus(); },
   });
 

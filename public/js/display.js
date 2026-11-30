@@ -272,11 +272,14 @@
     lower.classList.remove('counting', 'answering', 'pop'); void lower.offsetWidth; lower.classList.add('pop');
   }
 
+  let finishedQuestion = 0;
   function onState(s) {
     const prev = state; state = s;
     // the session video ends when the booth goes back to waiting (no QR scan) or a new session begins
     if (rec.mr && (s.phase === 'idle' || (rec.sessionId && s.sessionId && s.sessionId !== rec.sessionId))) { logRemote('Session video stopped (' + (s.phase === 'idle' ? 'back to waiting' : 'new session') + ')'); stopRecording(); }
+    if (s.sessionId !== prev.sessionId || s.phase !== 'shooting') finishedQuestion = 0;
     if (s.sessionId !== prev.sessionId) musicDoneFor = null;
+    if (s.phase !== prev.phase && s.phase !== 'idle') musicTest = false;
     syncMusic();
     document.body.className = document.body.className.replace(/\bphase-\S+/g, '').trim() + ' phase-' + s.phase;
     // English and Chinese together (a session could still ask for just one)
@@ -300,8 +303,9 @@
       }
       case 'warning': layerOn('attract'); $('#attractLine').textContent = SB.themeText('warningAttract'); break;
       case 'shooting':
-        // Between photos (before the next shoot command arrives) keep the upcoming question on screen.
-        if (!busy) { showQuestion(s.question || s.shot + 1, s.totalQuestions, s.prompt, s.promptZh); layerOn('lower'); }
+        // Between photos, don't re-show the question that was just answered while waiting for the next shoot command.
+        if (!busy && (s.question || s.shot + 1) > finishedQuestion) { showQuestion(s.question || s.shot + 1, s.totalQuestions, s.prompt, s.promptZh); layerOn('lower'); }
+        else if (!busy) layerOn();
         break;
       case 'choose': renderChoose(s, prev.phase !== 'choose'); layerOn('choose'); break;
       case 'composing': layerOn('developing'); break;
@@ -436,6 +440,7 @@
     return { full, thumb };
   }
 
+  function filePrefix(sid) { const m = /^couple_\d+_/.exec(sid || ''); return m ? m[0] : ''; }
   async function upload(sessionId, name, blob) {
     let lastErr;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -511,10 +516,11 @@
   }
 
   // ---------------------------------------------------------------- session video (saved on this PC only)
-  const rec = { mr: null, sessionId: null, seq: 0, chain: Promise.resolve(), mic: null, ext: 'webm' };
+  const rec = { mr: null, sessionId: null };
   async function startRecording(sessionId) {
     const R = settings.record || {};
     if (!R.enabled || rec.mr || !video.srcObject || typeof MediaRecorder === 'undefined') return;
+    let mic = null, rot = null, clone = null;
     try {
       // The session video is recorded at 720p by default: a quarter of the work of 1080p, which keeps the PC
       // free for the jump scare. (Console → Session video → size.)
@@ -522,15 +528,17 @@
       let tracks, audioTracks = [];
       if (R.audio) {
         try {
-          rec.mic = await navigator.mediaDevices.getUserMedia({ audio: R.micId ? { deviceId: { exact: R.micId } } : true, video: false });
-          audioTracks = rec.mic.getAudioTracks();
+          mic = await navigator.mediaDevices.getUserMedia({ audio: R.micId ? { deviceId: { exact: R.micId } } : true, video: false });
+          audioTracks = mic.getAudioTracks();
         } catch (e) { logRemote('Microphone unavailable for the session video: ' + (e.name || e.message)); }
       }
-      if (camRot()) tracks = uprightVideoTracks(small);
-      else {
+      if (camRot()) {
+        const u = uprightVideoTracks(small);
+        tracks = u.tracks; rot = u.rot;
+      } else {
         const t = video.srcObject.getVideoTracks()[0];
         if (small && (video.videoHeight > 720 || video.videoWidth > 1280)) {
-          const c = t.clone(); rec.clone = c;
+          const c = t.clone(); clone = c;
           try { await c.applyConstraints({ width: { max: 1280 }, height: { max: 720 }, resizeMode: 'crop-and-scale' }); } catch (_) {}
           tracks = [c];
         } else tracks = [t];
@@ -539,23 +547,35 @@
       // H.264 MP4 plays everywhere (Windows Photos, phones); fall back to WebM (open with Chrome or VLC)
       const type = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,opus', 'video/mp4;codecs=avc1', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
         .find(t => MediaRecorder.isTypeSupported(t));
-      // a full picture (keyframe) every second, so skipping / fast-forwarding in a video player doesn't smear the picture
+      // Isolated per-session state so pressing Start/Cancel or starting the next couple never collides with final chunk uploads
+      const sid = sessionId, ext = /mp4/.test(type || '') ? 'mp4' : 'webm';
+      let seq = 0, chain = Promise.resolve();
       const mr = new MediaRecorder(new MediaStream(tracks), { mimeType: type, videoBitsPerSecond: (R.videoKbps || 4000) * 1000, audioBitsPerSecond: 128000, videoKeyFrameIntervalDuration: 1000 });
-      rec.mr = mr; rec.sessionId = sessionId; rec.seq = 0; rec.ext = /mp4/.test(type || '') ? 'mp4' : 'webm';
-      const sid = sessionId, ext = rec.ext;
+      rec.mr = mr; rec.sessionId = sid;
       mr.ondataavailable = (e) => {
         if (!e.data || !e.data.size) return;
-        const seq = rec.seq++;
-        rec.chain = rec.chain.then(() => api(`/api/video?session=${encodeURIComponent(sid)}&seq=${seq}&ext=${ext}`, { body: e.data, type: 'application/octet-stream' }))
+        const mySeq = seq++;
+        chain = chain.then(() => api(`/api/video?session=${encodeURIComponent(sid)}&seq=${mySeq}&ext=${ext}`, { body: e.data, type: 'application/octet-stream' }))
           .catch(err => logRemote('Video chunk upload failed: ' + err.message));
       };
       mr.onstop = () => {
-        rec.chain = rec.chain.then(() => api(`/api/video/end?session=${encodeURIComponent(sid)}&ext=${ext}`, { json: {} })).catch(() => {});
-        if (rec.mic) { rec.mic.getTracks().forEach(t => t.stop()); rec.mic = null; }
+        chain = chain.then(() => api(`/api/video/end?session=${encodeURIComponent(sid)}&ext=${ext}`, { json: {} })).catch(() => {});
+        // Stop capture sources only AFTER MediaRecorder has flushed its final MP4 frames
+        setTimeout(() => {
+          if (mic) { mic.getTracks().forEach(t => t.stop()); mic = null; }
+          if (rot) { rot.stop(); rot = null; }
+          if (clone) { clone.stop(); clone = null; }
+        }, 400);
       };
       mr.start(2000);
-      if (rec.rot && rec.rot.go) rec.rot.go(); // the upright picture starts flowing now, together with the sound
-    } catch (e) { rec.mr = null; logRemote('Could not start the session video: ' + e.message); }
+      if (rot && rot.go) rot.go(); // the upright picture starts flowing now, together with the sound
+    } catch (e) {
+      rec.mr = null;
+      if (mic) mic.getTracks().forEach(t => t.stop());
+      if (rot) rot.stop();
+      if (clone) clone.stop();
+      logRemote('Could not start the session video: ' + e.message);
+    }
   }
   /** Watch how smoothly the scare plays for `ms` and tell the console (frame rate, stalls, graphics chip). */
   function measureScare(ms, test) {
@@ -576,10 +596,10 @@
   }
 
   function stopRecording() {
-    if (rec.mr && rec.mr.state !== 'inactive') { try { rec.mr.requestData(); rec.mr.stop(); } catch (_) {} }
-    rec.mr = null;
-    if (rec.rot) { const r = rec.rot; rec.rot = null; setTimeout(() => r.stop(), 1200); } // let the recorder take the last frames first
-    if (rec.clone) { const c = rec.clone; rec.clone = null; setTimeout(() => c.stop(), 3000); }
+    const mr = rec.mr;
+    rec.mr = null; rec.sessionId = null;
+    // Call mr.stop() directly WITHOUT mr.requestData() right before it (requestData+stop splits the final MP4 GOP and causes end freeze)
+    if (mr && mr.state !== 'inactive') { try { mr.stop(); } catch (_) {} }
   }
   /** With a sideways camera the session video is recorded from an upright copy of the picture. */
   function uprightVideoTracks(small) {
@@ -597,8 +617,8 @@
         const worker = new Worker('/js/rotate-worker.js');
         worker.onmessage = (e) => { if (e.data && e.data.error) logRemote('Session video rotate: ' + e.data.error); };
         worker.postMessage({ readable: processor.readable, writable: generator.writable, rot: r, outW, outH }, [processor.readable, generator.writable]);
-        rec.rot = { go() { worker.postMessage({ go: true, at: performance.now() }); }, stop() { try { src.stop(); } catch (_) {} try { generator.stop(); } catch (_) {} setTimeout(() => worker.terminate(), 1500); } };
-        return [generator];
+        const rot = { go() { worker.postMessage({ go: true, at: performance.now() }); }, stop() { try { src.stop(); } catch (_) {} try { generator.stop(); } catch (_) {} setTimeout(() => worker.terminate(), 1500); } };
+        return { tracks: [generator], rot };
       }
     } catch (e) { logRemote('Background video rotation unavailable, using the page: ' + e.message); }
     const r = camRot(), side = r === 90 || r === 270, c = document.createElement('canvas');
@@ -615,8 +635,8 @@
     };
     draw();
     const stream = c.captureStream(30);
-    rec.rot = { stop() { on = false; stream.getTracks().forEach(t => t.stop()); } };
-    return stream.getVideoTracks();
+    const rot = { stop() { on = false; stream.getTracks().forEach(t => t.stop()); } };
+    return { tracks: stream.getVideoTracks(), rot };
   }
   window.addEventListener('beforeunload', stopRecording);
 
@@ -684,6 +704,7 @@
       if (cmd.noPhoto) {
         // question 1: just talk, no photo
         check(token);
+        finishedQuestion = question;
         report({ type: 'shotDone', cmdId: cmd.cmdId, shot: 0 });
         return;
       }
@@ -718,8 +739,9 @@
         const frames = await captureBurst(n, pre + fl + post, t0, token);
         musicDuck(false); // photo taken: the music comes back
         check(token);
+        finishedQuestion = question;
         report({ type: 'shotDone', cmdId: cmd.cmdId, shot: cmd.shot });
-        const shot = cmd.shot, sid = cmd.sessionId;
+        const shot = cmd.shot, sid = cmd.sessionId, pfx = filePrefix(sid);
         queueWork(async () => {
           // best moment: right when the countdown reached zero (the shutter), before people relax
           const pick = await SBBest.pick(frames.map(f => f.bmp), { times: frames.map(f => f.offset), idealMs: pre });
@@ -727,10 +749,10 @@
           for (const i of order) {
             const { full, thumb } = await encode(frames[i].bmp, i === pick.best ? 0.92 : 0.85, i === pick.best);
             if (i === pick.best) {
-              await upload(sid, `photo${shot}.jpg`, full);
-              await upload(sid, `thumbs/photo${shot}.jpg`, thumb);
+              await upload(sid, `${pfx}photo${shot}.jpg`, full);
+              await upload(sid, `thumbs/${pfx}photo${shot}.jpg`, thumb);
             }
-            if (settings.record && settings.record.keepCandidates !== false) await upload(sid, `candidates/photo${shot}_${String(i + 1).padStart(2, '0')}.jpg`, full);
+            if (settings.record && settings.record.keepCandidates !== false) await upload(sid, `candidates/${pfx}photo${shot}_${String(i + 1).padStart(2, '0')}.jpg`, full);
           }
           report({ type: 'shotChosen', sessionId: sid, shot, best: pick.best, offsets: frames.map(f => Math.round(f.offset - pre)), details: pick.details, faceAnalysis: pick.faceAnalysis });
         });
@@ -772,19 +794,25 @@
       // strip and QR screen; it stops a moment after the guests open the QR link (or when the booth goes back to waiting).
       setTimeout(() => lightCue('session'), L.revertDelayMs ?? 300);
       await Promise.race([done, sleep(4000)]); // let the scare finish playing smoothly first
-      for (const f of frames) f.bmp = await upright(f.bmp);
+      for (const f of frames) { f.bmp = await upright(f.bmp); await sleep(8); }
       const offsets = frames.map(f => Math.round(f.offset));
       const reaction = reactionScores(frames);
-      // prefer one reaction shot (Console → Timing: reaction 4 by default) when it is sharp, well lit and shows everyone
-      const pick = await SBBest.pick(frames.map(f => f.bmp), { reaction, prefer: (t.preferReaction || 0) - 1 });
+      // Fixed reaction shot (Console → Timing: 4 by default): ALWAYS use that exact frame (e.g. reaction_04), never overridden by auto-pick; 0 = automatic
+      const fixedShot = (t.preferReaction | 0) > 0 ? Math.min(frames.length - 1, (t.preferReaction | 0) - 1) : -1;
+      const pick = fixedShot >= 0
+        ? { best: fixedShot, scores: reaction, details: null, faceAnalysis: false, preferred: 'fixed' }
+        : await SBBest.pick(frames.map(f => f.bmp), { reaction, prefer: -1 });
+      const pfx = filePrefix(cmd.sessionId);
       await uploadPool(frames, async (f, i) => {
-        const name = `reaction_${String(i + 1).padStart(2, '0')}.jpg`;
+        const name = `${pfx}reaction_${String(i + 1).padStart(2, '0')}.jpg`;
         const { full, thumb } = await encode(f.bmp);
+        await sleep(8);
         await upload(cmd.sessionId, name, full);
         await upload(cmd.sessionId, 'thumbs/' + name, thumb);
-      });
+      }, 2);
       await Promise.race([done, sleep(10000)]);
       check(token);
+      finishedQuestion = question;
       report({
         type: 'reactionsDone', cmdId: cmd.cmdId, count: frames.length, offsets, scores: pick.scores, best: pick.best, details: pick.details, faceAnalysis: pick.faceAnalysis, preferred: pick.preferred,
         timing: { scareAtMsIntoCountdown: Math.round(scareAtMs), scareStartToVisibleMs: Math.round(visibleAt - t0), burstSpanMs: offsets[offsets.length - 1] },
@@ -809,7 +837,7 @@
       check(token);
       const { blob } = await SBStrip.buildStrip({ photos: cmd.photos, reaction: cmd.reaction, strip: cmd.strip });
       check(token);
-      await upload(cmd.sessionId, 'strip.jpg', blob);
+      await upload(cmd.sessionId, `${filePrefix(cmd.sessionId)}strip.jpg`, blob);
       check(token);
       report({ type: 'stripDone', cmdId: cmd.cmdId });
     } catch (e) {
@@ -919,6 +947,7 @@
   async function checkAudio() {
     await audio.resume();
     $('#sysAudio').classList.toggle('on', !audio.running);
+    if (audio.running && settings) syncMusic();
   }
   $('#sysAudio').addEventListener('click', async () => { await checkAudio(); reportCamera(); });
   document.addEventListener('pointerdown', () => { if (!audio.running) checkAudio(); });

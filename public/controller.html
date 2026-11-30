@@ -22,11 +22,31 @@
   <div class="florals tl"></div><div class="florals tr"></div><div class="florals bl"></div><div class="florals br"></div>
 
   <main id="app">
-    <!-- idle: pick a language (shown in both) -->
+    <!-- idle: enter queue number (if enabled), then Start -->
     <section id="s-idle" class="screen center">
       <div class="eyebrow" id="idleWelcome"></div>
       <h1 class="logo hero" data-title>Till Death Do Us Part</h1>
-      <p class="type lead" data-th="lead"></p>
+      <p class="type lead" id="idleLead" data-th="lead"></p>
+
+      <div class="queue-box" id="queueBox">
+        <div class="queue-label">♥ ENTER YOUR QUEUE NUMBER · 请输入您的排队号码 ♥</div>
+        <div class="queue-display empty" id="queueDisplay"># — — —</div>
+        <div class="queue-pad" id="queuePad">
+          <button type="button" class="qkey" data-qkey="1">1</button>
+          <button type="button" class="qkey" data-qkey="2">2</button>
+          <button type="button" class="qkey" data-qkey="3">3</button>
+          <button type="button" class="qkey" data-qkey="4">4</button>
+          <button type="button" class="qkey" data-qkey="5">5</button>
+          <button type="button" class="qkey" data-qkey="6">6</button>
+          <button type="button" class="qkey" data-qkey="7">7</button>
+          <button type="button" class="qkey" data-qkey="8">8</button>
+          <button type="button" class="qkey" data-qkey="9">9</button>
+          <button type="button" class="qkey fn" data-qkey="clear">Clear</button>
+          <button type="button" class="qkey" data-qkey="0">0</button>
+          <button type="button" class="qkey fn" data-qkey="back" aria-label="Backspace">⌫</button>
+        </div>
+      </div>
+
       <button class="btn huge lang-btn" data-action="begin" id="beginBtn" data-i18n="start"></button>
       <p class="type sub" id="idleNote"></p>
     </section>
@@ -34,6 +54,7 @@
     <!-- intro: how it works, then Start -->
     <section id="s-intro" class="screen center">
       <div class="intro-card">
+        <div class="queue-badge" id="introQueueBadge" hidden></div>
         <div class="eyebrow red" data-i18n="howItWorks"></div>
         <div class="eye"><span></span></div>
         <h2 class="type look" data-i18n="readBigScreen"></h2>

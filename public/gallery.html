@@ -77,7 +77,7 @@
       $('#grid').innerHTML = r.sessions.map(s => `
         <div class="s" data-id="${esc(s.id)}">
           ${s.strip ? `<a href="${s.strip}?t=${Date.now()}" target="_blank"><img loading="lazy" src="${s.strip}?t=${Date.now()}"></a>` : `<div class="ph">No strip (session not finished)</div>`}
-          <div class="meta">${esc(s.id)}<br>${s.photos} photos · ${s.reactions} reactions · printed ${s.prints}${s.strip ? ` · <a href="${s.strip}?download=1">download</a>` : ''}${s.video ? ` · <a href="${s.video}" target="_blank">▶ video</a>` : ''}</div>
+          <div class="meta">${s.coupleNo ? `<b style="color:#ffd0d4;font-size:14px">Couple ${s.coupleNo}</b>${s.cancelled ? ' <span style="color:#f3d6a0">(cancelled / test)</span>' : ''}<br>` : ''}${esc(s.id)}<br>${s.photos} photos · ${s.reactions} reactions · printed ${s.prints}${s.strip ? ` · <a href="${s.strip}?download=1">⬇ strip</a>` : ''}${s.video ? ` · <a href="${s.video}" target="_blank">▶ video</a> · <a href="${s.video}?download=1">⬇ save video</a>` : ''}</div>
           ${s.photos ? `<button class="btn ghost edit">✏️ Edit strip</button>` : ''}
           ${s.strip ? `<div class="print"><select aria-label="Copies">${opts}</select><button class="btn">🖨 Print</button></div><div class="status"></div>` : ''}
         </div>`).join('') || '<p>No sessions yet.</p>';
@@ -87,16 +87,16 @@
 
     // ---------------- strip editor ----------------
     const SLOT_NAMES = ['Photo 1', 'Photo 2', 'Photo 3', 'Jump-scare photo'];
-    let ed = null; // { id, base, picks: [file x4], building }
+    let ed = null; // { id, base, stripFile, picks: [file x4], building }
     async function openEditor(id) {
       const r = await api('/api/admin/session-photos?id=' + encodeURIComponent(id));
-      ed = { id, base: r.base, picks: r.slots.map(s => s.current), blob: null, seq: 0 };
+      ed = { id, base: r.base, stripFile: r.stripFile || 'strip.jpg', picks: r.slots.map(s => s.current), blob: null, seq: 0 };
       $('#edId').textContent = id;
       $('#edRestore').hidden = !r.hasOriginal;
       $('#edSlots').innerHTML = r.slots.map((s, i) => `
         <div class="slot"><h3>${SLOT_NAMES[i]} <span class="muted">· ${s.files.length} to choose from</span></h3>
           <div class="row" data-slot="${i}">${s.files.map((f, k) => `
-            <button class="${f === s.current ? 'on' : ''}" data-file="${esc(f)}" title="${esc(f)}"><img loading="lazy" src="${r.base}${f}"><span class="tag">${f.startsWith('candidates/') || f.startsWith('reaction_') ? '#' + (f.match(/(\d{2})\.jpg$/) || [, ''])[1] : 'chosen'}</span></button>`).join('') || '<span class="muted">No pictures were kept for this slot.</span>'}</div></div>`).join('');
+            <button class="${f === s.current ? 'on' : ''}" data-file="${esc(f)}" title="${esc(f)}"><img loading="lazy" src="${r.base}${f}"><span class="tag">${f.startsWith('candidates/') || f.includes('reaction_') ? '#' + (f.match(/(\d{2})\.jpg$/) || [, ''])[1] : 'chosen'}</span></button>`).join('') || '<span class="muted">No pictures were kept for this slot.</span>'}</div></div>`).join('');
       $('#ed').hidden = false; document.body.style.overflow = 'hidden';
       rebuild();
     }
@@ -120,7 +120,7 @@
       $('#edSave').disabled = $('#edSavePrint').disabled = true;
       $('#edStatus').className = 'status'; $('#edStatus').textContent = 'Saving…';
       try {
-        await api(`/api/upload?session=${encodeURIComponent(ed.id)}&name=strip.jpg&edited=1&picks=${encodeURIComponent(JSON.stringify(ed.picks))}`, { body: ed.blob, type: 'image/jpeg' });
+        await api(`/api/upload?session=${encodeURIComponent(ed.id)}&name=${encodeURIComponent(ed.stripFile)}&edited=1&picks=${encodeURIComponent(JSON.stringify(ed.picks))}`, { body: ed.blob, type: 'image/jpeg' });
         if (copies) await api('/api/admin/reprint', { json: { sessionId: ed.id, copies } });
         $('#edStatus').className = 'status ok';
         $('#edStatus').textContent = copies ? `Saved, and ${copies} ${copies === 1 ? 'copy' : 'copies'} sent to the printer.` : 'Saved. The gallery and the QR download now show this strip.';

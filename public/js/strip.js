@@ -39,7 +39,12 @@
   /** Crop positions for all 4 photos. A photo where no face is found (e.g. hands over faces in the scare photo)
    *  borrows the face position from the others — the camera doesn't move during a session. */
   async function cropFocusAll(imgs, ratio = 720 / 1080) {
-    const boxes = await Promise.all(imgs.map(faceBox));
+    // Run sequentially with a tiny pause so WebGL face checks don't stall live session-video encoding
+    const boxes = [];
+    for (const img of imgs) {
+      boxes.push(await faceBox(img));
+      await new Promise(r => setTimeout(r, 12));
+    }
     const found = boxes.filter(Boolean);
     const avg = found.length ? {
       x: found.reduce((a, f) => a + f.x, 0) / found.length, y: found.reduce((a, f) => a + f.y, 0) / found.length,

@@ -26,6 +26,16 @@
       <h2>Booth status</h2>
       <div class="status-grid">
         <div><label>Session</label><div id="stPhase" class="big">—</div><div id="stSession" class="muted"></div></div>
+        <div>
+          <label>Couple number</label>
+          <div id="stCouple" class="big">Next: Couple 1</div>
+          <div class="inline" style="margin-top:6px;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn small ghost" id="rewindCouple" title="Cancel or mark the last test session so the next couple reuses that number">↩ Reuse previous #</button>
+            <input type="number" id="nextCoupleInput" min="1" max="9999" step="1" style="width:76px" aria-label="Next couple number">
+            <button type="button" class="btn small ghost" id="setCoupleBtn">Set next #</button>
+          </div>
+          <label class="toggle small" style="margin-top:6px"><input type="checkbox" data-path="flow.askQueueNo"> Guests key in queue # on iPad (sets Couple #)</label>
+        </div>
         <div><label>Camera</label><div id="stCamera">—</div></div>
         <div><label>Scare</label><div id="stScare">—</div><div id="stScareDisplay" class="small" style="color:#ff9a9a"></div></div>
         <div><label>iPad address (open in Safari on the same Wi-Fi)</label><div id="stUrls" class="urls">—</div></div>
@@ -136,7 +146,7 @@
     <!-- SOUND -->
     <section class="card">
       <h2>Sound</h2>
-      <label>Master volume <output data-for-path="sound.volume"></output></label>
+      <label>Effects master volume <output data-for-path="sound.volume"></output> <span class="muted small">(jump-scare &amp; clicks only — does not affect music)</span></label>
       <input type="range" min="0" max="1" step="0.01" data-path="sound.volume">
       <label>Jump-scare volume <output data-for-path="sound.scareVolume"></output> <span class="muted small">(1 = normal, 0.5 = half, 2 = twice as loud — the scare video’s sound and the sting)</span></label>
       <input type="range" min="0" max="2" step="0.05" data-path="sound.scareVolume">
@@ -153,7 +163,7 @@
       <label>Music</label>
       <select id="musicSelect" data-path="music.track"></select>
       <label class="btn small ghost filebtn">Upload music… <input type="file" id="musicFile" accept="audio/*,.mp3,.wav,.ogg,.m4a"></label>
-      <label>Music volume <output data-for-path="music.volume"></output> <span class="muted small">(compared with the master volume)</span></label>
+      <label>Music volume <output data-for-path="music.volume"></output> <span class="muted small">(independent — changes music only, never the jump-scare volume)</span></label>
       <input type="range" min="0" max="1" step="0.01" data-path="music.volume">
       <label style="margin-top:10px"><b>Music level at each stage</b> <span class="muted small">— % of the music volume. The music cuts out at the jump scare and comes back at “after the jump scare”.</span></label>
       <div class="levels">
@@ -192,9 +202,10 @@
         <div><label>Jump-scare reaction photos</label><input type="number" min="2" max="40" step="1" data-path="timing.burstCount"></div>
         <div><label>Reaction burst length (s)</label><input type="number" min="0.5" max="10" step="0.1" data-path="timing.burstDurationSec"></div>
         <div><label>Reaction photos start after the scare appears (ms)</label><input type="number" min="0" max="3000" step="50" data-path="timing.burstStartMs"></div>
-          <div><label>Jump-scare photo: prefer reaction shot <span class="muted small">(1–10; used if it’s sharp, not over-exposed and shows everyone, otherwise the nearest good one; 0 = fully automatic)</span></label><input type="number" min="0" max="20" step="1" data-path="timing.preferReaction"></div>
+          <div><label>Jump-scare photo: always use reaction shot # <span class="muted small">(e.g. 4 = always picks reaction_04; 0 = automatic)</span></label><input type="number" min="0" max="20" step="1" data-path="timing.preferReaction"></div>
         <div style="grid-column:1/-1"><label class="toggle"><input type="checkbox" data-path="flow.chooseOnIpad"> Guests pick the final photo on the iPad <span class="muted small">(off = the booth picks the best reaction)</span></label></div>
         <div><label>Time to pick on iPad (s)</label><input type="number" min="10" max="600" step="5" data-path="timing.chooseTimeoutSec"></div>
+        <div><label class="toggle"><input type="checkbox" data-path="flow.askQueueNumber"> Guests key in their queue number on the iPad first (used as their Couple #)</label></div>
         <div><label class="toggle"><input type="checkbox" data-path="flow.showWarning"> Show a warning screen before starting</label></div>
         <div><label>Strip &amp; QR code screen shows for (s)</label><input type="number" min="5" max="1800" step="5" data-path="timing.doneTimeoutSec"></div>
         <div><label>Idle session timeout (s)</label><input type="number" min="30" max="3600" step="10" data-path="timing.inactivityTimeoutSec"></div>
@@ -448,6 +459,16 @@
         <p class="muted small">Press <b>📏 Alignment test</b>: it prints coloured frames 1 mm apart on every edge. On each edge, read the number of the first frame you can see fully. <b>Top and bottom should match</b> — if the top shows <b>0</b> and the bottom <b>3</b>, the picture is 1.5 mm too low: set <b>Move up/down</b> to <b>−1.5</b>. Same for left/right. If both ends are cut, lower <b>Size</b> to about <b>97</b>.</p>
       </div>
       <div class="actions"><button class="btn small" data-cmd="testPrint">🖨 Test print</button><button class="btn small ghost" data-cmd="alignPrint">📏 Alignment test</button><span class="muted" id="printCount"></span><button class="btn small ghost" id="resetPrints">Reset counter</button></div>
+      <div class="print-queue-box" style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.1)">
+        <div class="inline" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <label style="margin:0"><b>Windows Print Queue</b> <span class="muted small" id="pqPrinterInfo"></span></label>
+          <div class="inline" style="gap:6px">
+            <button type="button" class="btn small ghost" id="pqRefresh" title="Refresh print queue">↻ Refresh</button>
+            <button type="button" class="btn small ghost" id="pqClear" hidden style="border-color:#ff7b89;color:#ffb3bc">🗑 Clear entire queue</button>
+          </div>
+        </div>
+        <div id="pqList" class="muted small" style="margin-top:8px">Checking print queue…</div>
+      </div>
     </section>
 
     <section class="card">

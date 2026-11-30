@@ -102,10 +102,16 @@
     }
     playSting(kind) {
       if (!this.ctx || kind === 'none') return;
+      this.stopSting();
       if (kind === 'file' && this.stingBuffer) {
-        const s = this.ctx.createBufferSource(); s.buffer = this.stingBuffer; s.connect(this.scareBus); s.start(); return;
+        const s = this.ctx.createBufferSource(); s.buffer = this.stingBuffer; s.connect(this.scareBus);
+        s.onended = () => { if (this._stingSrc === s) this._stingSrc = null; };
+        this._stingSrc = s; s.start(); return;
       }
       this._synthSting();
+    }
+    stopSting() {
+      if (this._stingSrc) { try { this._stingSrc.stop(); } catch (_) {} this._stingSrc = null; }
     }
     _noise(seconds) {
       const len = Math.floor(this.ctx.sampleRate * seconds);
@@ -156,12 +162,13 @@
     }
     get musicPlaying() { return !!this.musicSrc; }
     playMusic(level = 0.4, fadeSec = 0.8) {
-      if (!this.ctx || !this.musicBuffer) return false;
+      if (!this.ctx || !this.running || !this.musicBuffer) return false;
       this.musicLevel = level;
       if (this.musicSrc) { this.musicGain.gain.setTargetAtTime(level, this.ctx.currentTime, 0.1); return true; }
       const t = this.ctx.currentTime;
       this.musicDucked = false;
-      const g = this.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + fadeSec); g.connect(this.master);
+      // connect directly to destination so Music volume is 100% independent of Jump-scare / Effects volume
+      const g = this.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + fadeSec); g.connect(this.ctx.destination);
       const s = this.ctx.createBufferSource(); s.buffer = this.musicBuffer; s.loop = true; s.connect(g); s.start(t + 0.02);
       this.musicSrc = s; this.musicGain = g; return true;
     }
@@ -278,33 +285,50 @@
       this.ready = false; this._teardownMedia(); this.scare = scare;
       if (!scare) return;
       if (scare.kind === 'video') {
+        let srcUrl = scare.url;
+        try {
+          const res = await fetch(scare.url, { cache: 'no-cache' });
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            if (token !== this._loadToken) return;
+            const mime = /\.(mov|mp4|m4v)(\?|$)/i.test(scare.url) ? 'video/mp4'
+              : /\.webm(\?|$)/i.test(scare.url) ? 'video/webm'
+              : (res.headers.get('content-type') || 'video/mp4');
+            this._blobUrl = URL.createObjectURL(new Blob([buf], { type: mime }));
+            srcUrl = this._blobUrl;
+          }
+        } catch (_) {}
+        if (token !== this._loadToken) return;
         const v = document.createElement('video');
         v.preload = 'auto'; v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.loop = false;
-        v.crossOrigin = 'anonymous';
-        v.src = scare.url;
+        v.disablePictureInPicture = true;
+        // Keep the <video> inside the DOM (tiny, invisible) so Chromium never applies detached/fullscreen video decoder throttling
+        Object.assign(v.style, { position: 'fixed', left: '0', bottom: '0', width: '2px', height: '2px', opacity: '0.001', pointerEvents: 'none', zIndex: '-1' });
+        if (document.body) document.body.appendChild(v);
+        if (/^https?:/i.test(srcUrl) && !srcUrl.startsWith(location.origin)) v.crossOrigin = 'anonymous';
+        v.src = srcUrl;
         const err = once(v, 'error').then(() => { throw new Error(`The scare video “${scare.name}” can’t be played by this browser (codec unsupported or file damaged). Try an H.264 MP4 or VP9 WebM.`); });
         const can = Promise.race([once(v, 'canplaythrough'), once(v, 'loadeddata'), new Promise(r => setTimeout(r, 25000)).then(() => { if (v.readyState < 2) throw new Error('The scare video took too long to load.'); })]);
         v.load();
         await Promise.race([can, err]);
-        if (token !== this._loadToken) return;
-        // Prime the decoder: play a moment silently, then rewind, so playback starts instantly later.
-        try { await v.play(); await raf(); await raf(); } catch (_) {}
+        if (token !== this._loadToken) { try { v.remove(); } catch (_) {} return; }
+        // Prime the decoder: play until at least one real video frame is decoded, upload it, then rewind to 0.
+        // IMPORTANT: Do NOT call createMediaElementSource(v) here! Attaching a <video> to a suspended AudioContext
+        // locks its media clock and freezes playback on a black frame. Audio is routed only in show() when running.
+        try {
+          await v.play();
+          if ('requestVideoFrameCallback' in v) await Promise.race([new Promise(r => v.requestVideoFrameCallback(() => r())), new Promise(r => setTimeout(r, 180))]);
+          else { await raf(); await raf(); }
+        } catch (_) {}
+        if (v.readyState >= 2) this._upload(v);
         v.pause();
-        if (v.currentTime !== 0) { v.currentTime = 0; await Promise.race([once(v, 'seeked'), new Promise(r => setTimeout(r, 1500))]); }
-        if (this.audio && this.audio.ctx) {
-          try {
-            this._vSrc = this.audio.ctx.createMediaElementSource(v);
-            this._vSrc.connect(this.audio.master);
-          } catch (_) { this._vSrc = null; }
-        }
+        if (v.currentTime !== 0) { v.currentTime = 0; await Promise.race([once(v, 'seeked'), new Promise(r => setTimeout(r, 1000))]); }
         this.video = v; this.media = v; this.aspect = (v.videoWidth || 16) / (v.videoHeight || 9);
-        // Copy a frame to the GPU only when the video has actually decoded a new one (30 fps), not on every
-        // screen refresh (60+ Hz).
         this._rvfc = 'requestVideoFrameCallback' in v;
-        this._newFrame = true;
+        this._newFrame = true; this._lastVideoTime = -1;
         if (this._rvfc) { const onFrame = () => { if (this.video !== v) return; this._newFrame = true; v.requestVideoFrameCallback(onFrame); }; v.requestVideoFrameCallback(onFrame); }
         v.addEventListener('ended', () => { if (this.mode === 'showing') this.hide(); });
-        this._upload(v);
+        if (v.readyState >= 2) this._upload(v);
       } else {
         const img = new Image();
         img.decoding = 'async';
@@ -325,9 +349,13 @@
     }
 
     _teardownMedia() {
-      if (this.video) { try { this.video.pause(); this.video.removeAttribute('src'); this.video.load(); } catch (_) {} }
+      if (this.video) {
+        if (this.video._sbSrc) { try { this.video._sbSrc.disconnect(); } catch (_) {} this.video._sbSrc = null; }
+        try { this.video.pause(); this.video.removeAttribute('src'); this.video.load(); this.video.remove(); } catch (_) {}
+      }
+      if (this._blobUrl) { try { URL.revokeObjectURL(this._blobUrl); } catch (_) {} this._blobUrl = null; }
       if (this._vSrc) { try { this._vSrc.disconnect(); } catch (_) {} this._vSrc = null; }
-      this.video = null; this.media = null;
+      this.video = null; this.media = null; this._lastVideoTime = -1;
     }
 
     _upload(src) {
@@ -377,7 +405,11 @@
         const fo = (this.profile && this.profile.fadeOutMs) || 0;
         an.a *= fo ? Math.max(0, 1 - (now - this._fadeStart) / fo) : 0;
       }
-      if (this.video && this.video.readyState >= 2 && (this._newFrame || !this._rvfc)) { this._newFrame = false; this._upload(this.video); }
+      if (this.video && this.video.readyState >= 2 && (this._newFrame || !this._rvfc || this.video.currentTime !== this._lastVideoTime)) {
+        this._newFrame = false;
+        this._lastVideoTime = this.video.currentTime;
+        this._upload(this.video);
+      }
       const p = this.profile || {}, ck = p.chroma || {};
       const r = this.rect(an.s, an.dx, an.dy);
       const L = r.left * 2 - 1, R = (r.left + r.width) * 2 - 1, T = 1 - r.top * 2, B = 1 - (r.top + r.height) * 2;
@@ -467,6 +499,7 @@
       this.mode = 'hidden';
       const v = this.video;
       if (v) { v.pause(); v.muted = true; try { v.currentTime = 0; } catch (_) {} }
+      if (this.audio && this.audio.stopSting) this.audio.stopSting();
       this._draw(performance.now());
       if (this._doneResolve) { this._doneResolve(); this._doneResolve = null; }
     }
