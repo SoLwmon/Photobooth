@@ -17,8 +17,14 @@
     <span class="pill" id="pCamera"><span class="dot"></span>Camera</span>
     <span class="pill" id="pIpad"><span class="dot"></span>iPad</span>
     <span class="pill" id="pSound"><span class="dot"></span>Sound</span>
+    <span class="pill" id="pMic"><span class="dot"></span>Mic</span>
     <span class="pill" id="pServer"><span class="dot"></span>Server</span>
   </header>
+
+  <div id="micAlertBanner" class="mic-banner" role="alert" hidden>
+    <div class="mic-banner-title">⚠ No Mic Audio Detected — Check Mic Cable/Mute Switch</div>
+    <div class="mic-banner-sub" id="micAlertBannerSub">Check mic cable connection, physical mute/power switch, or wireless receiver battery.</div>
+  </div>
 
   <main class="grid">
     <!-- STATUS -->
@@ -37,6 +43,7 @@
           <label class="toggle small" style="margin-top:6px"><input type="checkbox" data-path="flow.askQueueNo"> Guests key in queue # on iPad (sets Couple #)</label>
         </div>
         <div><label>Camera</label><div id="stCamera">—</div></div>
+        <div><label>Microphone</label><div id="stMic">—</div></div>
         <div><label>Scare</label><div id="stScare">—</div><div id="stScareDisplay" class="small" style="color:#ff9a9a"></div></div>
         <div><label>iPad address (open in Safari on the same Wi-Fi)</label><div id="stUrls" class="urls">—</div></div>
       </div>
@@ -219,6 +226,15 @@
       <label class="toggle"><input type="checkbox" data-path="record.audio"> Record sound from a microphone</label>
       <label>Microphone</label>
       <select id="micSelect"></select>
+      <div id="micDiag" class="mic-diag">
+        <div class="inline" style="justify-content:space-between;flex-wrap:wrap;gap:6px">
+          <span><b>Live Mic Health:</b> <span id="micDiagBadge" class="mic-badge">Standby</span></span>
+          <span class="muted small" id="micDiagRms">RMS: — · Peak: —</span>
+        </div>
+        <div class="mic-meter" id="micDiagMeter"><i></i></div>
+        <div class="small" id="micDiagDevice">Device: —</div>
+        <div class="small muted" id="micDiagLast">Last session: —</div>
+      </div>
       <label>Video quality</label>
       <select data-path="record.videoKbps"><option value="2000">Small files (2 Mbps)</option><option value="4000">Good (4 Mbps)</option><option value="8000">High (8 Mbps)</option></select>
       <label>Session video size</label>

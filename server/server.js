@@ -537,10 +537,24 @@ function sendToDisplay(cmd) {
   return true;
 }
 let lastScarePerf = null; // how smoothly the last scare played (console)
+const MIC_REASONS = new Set(['idle', 'disabled', 'checking', 'ok', 'no_audio_track', 'track_ended', 'track_muted', 'silent_signal', 'context_suspended']);
+function defaultMicHealth(reason = 'idle') {
+  return {
+    sessionId: null, active: false, micPresent: null, micMutedByTrack: false, micTrackEnded: false,
+    micAudioDetected: null, micPeakRms: 0, micCurrentRms: 0, micStatusReason: reason, micDeviceLabel: '', updatedAt: null,
+  };
+}
+let lastMicHealth = null;
+function effectiveMicHealth() {
+  if (!settings.record || !settings.record.enabled || !settings.record.audio) {
+    return { ...defaultMicHealth('disabled'), updatedAt: state.micHealth.updatedAt };
+  }
+  return state.micHealth;
+}
 function statusPayload() {
   const counts = { display: 0, controller: 0, admin: 0 };
   for (const c of clients.values()) counts[c.role] = (counts[c.role] || 0) + 1;
-  return { clients: counts, displayOnline: displayOnline(), camera: cameraStatus, urls: lanUrls(), tunnel: tunnelInfo(), lights: lights.info(), wiz: wiz.info(), shareHost: shareHost(), prints: printCounter.total || 0, nextCouple: coupleCounter.next || 1, currentCouple: coupleNumOf(state.sessionId) || state.queueNo || null, phase: state.phase, sessionId: state.sessionId, lastScarePerf };
+  return { clients: counts, displayOnline: displayOnline(), camera: cameraStatus, micHealth: effectiveMicHealth(), lastMicHealth, urls: lanUrls(), tunnel: tunnelInfo(), lights: lights.info(), wiz: wiz.info(), shareHost: shareHost(), prints: printCounter.total || 0, nextCouple: coupleCounter.next || 1, currentCouple: coupleNumOf(state.sessionId) || state.queueNo || null, phase: state.phase, sessionId: state.sessionId, lastScarePerf };
 }
 function broadcastStatus() { broadcast('status', statusPayload(), ['admin']); }
 // A fingerprint of the web pages' code: open pages reload themselves when the program is updated.
@@ -558,7 +572,12 @@ const BUILD_ID = (() => {
 function settingsPayload() {
   return { settings, scare: activeScare(), scares: listScares(), sounds: listSounds() };
 }
-function broadcastSettings() { broadcast('settings', settingsPayload()); if (typeof lights !== 'undefined') { lights.configure(settings); wiz.configure(settings); } }
+function broadcastSettings() {
+  broadcast('settings', settingsPayload());
+  broadcast('state', publicState(), ['controller', 'admin']);
+  broadcastStatus();
+  if (typeof lights !== 'undefined') { lights.configure(settings); wiz.configure(settings); }
+}
 
 setInterval(() => { for (const c of clients.values()) { try { c.res.write(': ping\n\n'); } catch (_) {} } }, 15000);
 
@@ -572,14 +591,38 @@ const state = {
   question: 0,            // 1–5 on screen; question 1 has no photo, questions 2–5 are photos 1–4
   reactions: [], previewIndex: -1, selected: -1, stripUrl: null, photos: [],
   shareToken: null, printStatus: 'off', printCopies: 0, printAuto: false,
-  queueNo: null, pendingCmd: null, updatedAt: Date.now(),
+  queueNo: null, pendingCmd: null, micHealth: defaultMicHealth('idle'), updatedAt: Date.now(),
 };
 
-// ---- share links (QR download) ------------------------------------------------
+// ---- share links (QR download) & last session mic health ----------------------
 const shareTokens = new Map(); // token -> sessionId
 function loadShareTokens() {
+  let latestT = 0;
   for (const id of fs.readdirSync(SESSIONS_DIR)) {
-    try { const m = JSON.parse(fs.readFileSync(path.join(SESSIONS_DIR, id, 'session.json'), 'utf8')); if (m.shareToken) shareTokens.set(m.shareToken, id); } catch (_) {}
+    const dir = path.join(SESSIONS_DIR, id);
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8'));
+      if (m.shareToken) shareTokens.set(m.shareToken, id);
+      if (m.micAudioDetected !== undefined || m.micStatusReason) {
+        const st = fs.statSync(dir);
+        if (st.mtimeMs >= latestT) {
+          latestT = st.mtimeMs;
+          lastMicHealth = {
+            sessionId: id,
+            coupleNo: m.coupleNo || (/^couple_(\d+)_/.exec(id) ? parseInt(RegExp.$1, 10) : null),
+            micPresent: m.micPresent ?? null,
+            micMutedByTrack: !!m.micMutedByTrack,
+            micTrackEnded: !!m.micTrackEnded,
+            micAudioDetected: typeof m.micAudioDetected === 'boolean' ? m.micAudioDetected : null,
+            micPeakRms: Number(m.micPeakRms) || 0,
+            micCurrentRms: 0,
+            micStatusReason: m.micStatusReason || 'idle',
+            micDeviceLabel: m.micDeviceLabel || '',
+            updatedAt: m.updatedAt || null,
+          };
+        }
+      }
+    } catch (_) {}
   }
 }
 loadShareTokens();
@@ -657,6 +700,7 @@ function publicState() {
     shareOnline: shareOnline(),
     printStatus: state.printStatus, printCopies: state.printCopies, printMax: settings.print.maxCopies, printAuto: state.printAuto,
     printDefault: settings.print.timeoutCopies, printFixed: settings.print.enabled && !settings.print.askGuests, stripsPerPrint: settings.print.layout === '4x6-double' ? settings.print.stripsPerPrint : 1, doneTimeoutSec: settings.timing.doneTimeoutSec, chooseTimeoutSec: settings.timing.chooseTimeoutSec,
+    micHealth: effectiveMicHealth(),
     updatedAt: state.updatedAt,
   };
 }
@@ -675,13 +719,38 @@ function setState(patch) {
 function sessionDir(id) { return path.join(SESSIONS_DIR, id); }
 function sessionUrl(id, file) { return `/sessions/${encodeURIComponent(id)}/${file}`; }
 
+function syncMetaJson(dir, meta) {
+  try {
+    const summary = {
+      id: meta.id,
+      coupleNo: meta.coupleNo ?? coupleNumOf(meta.id) ?? null,
+      startedAt: meta.startedAt || null,
+      completedAt: meta.completedAt || null,
+      endedAt: meta.endedAt || null,
+      cancelled: !!meta.cancelled,
+      micPresent: meta.micPresent ?? null,
+      micMutedByTrack: !!meta.micMutedByTrack,
+      micTrackEnded: !!meta.micTrackEnded,
+      micAudioDetected: typeof meta.micAudioDetected === 'boolean' ? meta.micAudioDetected : null,
+      micStatusReason: meta.micStatusReason || null,
+      micPeakRms: Number(meta.micPeakRms) || 0,
+      micDeviceLabel: meta.micDeviceLabel || '',
+      updatedAt: meta.updatedAt || new Date().toISOString(),
+    };
+    fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(summary, null, 2));
+  } catch (_) {}
+}
+
 function writeSessionMeta(extra = {}) {
   if (!state.sessionId) return;
-  const file = path.join(sessionDir(state.sessionId), 'session.json');
+  const dir = sessionDir(state.sessionId);
+  const file = path.join(dir, 'session.json');
   let meta = {};
   try { meta = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) {}
-  meta = { ...meta, id: state.sessionId, photos: state.photos, reactions: state.reactions, selected: state.selected, strip: state.stripUrl, ...extra, updatedAt: new Date().toISOString() };
+  const nowIso = new Date().toISOString();
+  meta = { ...meta, id: state.sessionId, photos: state.photos, reactions: state.reactions, selected: state.selected, strip: state.stripUrl, ...extra, updatedAt: nowIso };
   try { fs.writeFileSync(file, JSON.stringify(meta, null, 2)); } catch (e) { log('Could not write session.json:', e.message); }
+  syncMetaJson(dir, meta);
 }
 
 function newSessionId(coupleNo) {
@@ -883,10 +952,12 @@ function printNotice(ok, message) { broadcast('testResult', { kind: 'print', ok,
 let reprintCounter = 0;
 const reprintJobs = new Map(); // jobId -> sessionId
 function updateMetaFor(sid, extra) {
-  const file = path.join(sessionDir(sid), 'session.json');
+  const dir = sessionDir(sid);
+  const file = path.join(dir, 'session.json');
   let meta = {}; try { meta = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) {}
-  const merged = { ...meta, ...(typeof extra === 'function' ? extra(meta) : extra) };
+  const merged = { id: sid, ...meta, ...(typeof extra === 'function' ? extra(meta) : extra), updatedAt: new Date().toISOString() };
   try { fs.writeFileSync(file, JSON.stringify(merged, null, 2)); } catch (_) {}
+  syncMetaJson(dir, merged);
 }
 
 function handleControl(body) {
@@ -932,7 +1003,20 @@ function handleControl(body) {
       state.shareToken = newShareToken(); state.printStatus = 'off'; state.printCopies = 0;
       shareTokens.set(state.shareToken, id);
       retryCount = 0;
-      writeSessionMeta({ coupleNo, queueNo: state.queueNo || null, startedAt: new Date().toISOString(), lang: state.lang, questions: state.lang === 'both' ? settings.questions : settings.questions[state.lang], warningAccepted: true, shareToken: state.shareToken });
+      const recAudioOn = !!(settings.record && settings.record.enabled && settings.record.audio);
+      const noMicsConnected = recAudioOn && cameraStatus.ok && !cameraStatus.demo && Array.isArray(cameraStatus.mics) && cameraStatus.mics.length === 0;
+      state.micHealth = !recAudioOn
+        ? { ...defaultMicHealth('disabled'), sessionId: id, updatedAt: new Date().toISOString() }
+        : noMicsConnected
+          ? { ...defaultMicHealth('no_audio_track'), sessionId: id, micPresent: false, micAudioDetected: false, updatedAt: new Date().toISOString() }
+          : { ...defaultMicHealth('checking'), sessionId: id, active: true, micDeviceLabel: str(settings.record.micLabel, 200), updatedAt: new Date().toISOString() };
+      writeSessionMeta({
+        coupleNo, queueNo: state.queueNo || null, startedAt: new Date().toISOString(), lang: state.lang,
+        questions: state.lang === 'both' ? settings.questions : settings.questions[state.lang], warningAccepted: true, shareToken: state.shareToken,
+        micPresent: state.micHealth.micPresent, micMutedByTrack: state.micHealth.micMutedByTrack, micTrackEnded: state.micHealth.micTrackEnded,
+        micAudioDetected: state.micHealth.micAudioDetected, micStatusReason: state.micHealth.micStatusReason,
+        micPeakRms: state.micHealth.micPeakRms, micDeviceLabel: state.micHealth.micDeviceLabel,
+      });
       log('Session started', id, 'language', state.lang);
       startShot(0);
       return { ok: true };
@@ -986,8 +1070,56 @@ function handleDisplayReport(body) {
       mics: Array.isArray(r.mics) ? r.mics.slice(0, 30).map(d => ({ deviceId: str(d.deviceId, 300), label: str(d.label, 300) })) : (cameraStatus.mics || []),
       devices: Array.isArray(r.devices) ? r.devices.slice(0, 30).map(d => ({ deviceId: str(d.deviceId, 300), label: str(d.label, 300) })) : cameraStatus.devices,
     };
+    const recAudioOn = !!(settings.record && settings.record.enabled && settings.record.audio);
+    if (state.phase === 'idle' && recAudioOn && cameraStatus.ok && !cameraStatus.demo && Array.isArray(cameraStatus.mics)) {
+      if (cameraStatus.mics.length === 0) {
+        state.micHealth = { ...defaultMicHealth('no_audio_track'), micPresent: false, micAudioDetected: false, updatedAt: new Date().toISOString() };
+      } else if (['no_audio_track', 'track_ended'].includes(state.micHealth.micStatusReason)) {
+        state.micHealth = { ...defaultMicHealth('idle'), micPresent: true, micDeviceLabel: cameraStatus.mics[0].label || '', updatedAt: new Date().toISOString() };
+      }
+    }
     broadcastStatus();
-    broadcast('state', publicState(), ['controller']);
+    broadcast('state', publicState(), ['controller', 'admin']);
+    return { ok: true };
+  }
+  if (r.type === 'micHealth') {
+    const sid = /^[\w-]+$/.test(r.sessionId || '') ? r.sessionId : state.sessionId;
+    const nowIso = new Date().toISOString();
+    const mh = {
+      sessionId: sid || null,
+      active: !!r.active,
+      micPresent: typeof r.micPresent === 'boolean' ? r.micPresent : null,
+      micMutedByTrack: !!r.micMutedByTrack,
+      micTrackEnded: !!r.micTrackEnded,
+      micAudioDetected: typeof r.micAudioDetected === 'boolean' ? r.micAudioDetected : null,
+      micPeakRms: Math.round(clamp(r.micPeakRms, 0, 1, 0) * 10000) / 10000,
+      micCurrentRms: Math.round(clamp(r.micCurrentRms, 0, 1, 0) * 10000) / 10000,
+      micStatusReason: MIC_REASONS.has(r.micStatusReason) ? r.micStatusReason : 'checking',
+      micDeviceLabel: str(r.micDeviceLabel, 200),
+      updatedAt: nowIso,
+    };
+    if (sid && fs.existsSync(sessionDir(sid))) {
+      updateMetaFor(sid, (prev) => ({
+        micPresent: mh.micPresent,
+        micMutedByTrack: mh.micMutedByTrack,
+        micTrackEnded: mh.micTrackEnded,
+        micAudioDetected: mh.micAudioDetected,
+        micStatusReason: mh.micStatusReason,
+        micPeakRms: Math.max(Number(prev && prev.micPeakRms) || 0, mh.micPeakRms),
+        micDeviceLabel: mh.micDeviceLabel || (prev && prev.micDeviceLabel) || '',
+      }));
+    }
+    if (r.final || mh.micAudioDetected !== null) {
+      lastMicHealth = { ...mh, coupleNo: coupleNumOf(sid) || null };
+    }
+    if (!state.sessionId || !sid || sid === state.sessionId) {
+      if (state.micHealth.micStatusReason !== mh.micStatusReason || state.micHealth.micAudioDetected !== mh.micAudioDetected) {
+        log('[mic]', sid || '-', mh.micStatusReason, 'detected=' + mh.micAudioDetected, 'peakRms=' + mh.micPeakRms, mh.micDeviceLabel || '');
+      }
+      state.micHealth = mh;
+      broadcast('state', publicState(), ['controller', 'admin']);
+      broadcastStatus();
+    }
     return { ok: true };
   }
   if (r.type === 'log') { log('[display]', str(r.message, 1000)); return { ok: true }; }
@@ -1572,6 +1704,9 @@ async function route(req, res) {
         reactions: files.filter(f => /^(couple_\d+_)?reaction_\d+\.jpg$/.test(f)).length,
         video: vfile ? sessionUrl(id, vfile) : null,
         folder: dir, prints: (meta.prints || 0) + (meta.reprints || 0),
+        micAudioDetected: typeof meta.micAudioDetected === 'boolean' ? meta.micAudioDetected : null,
+        micStatusReason: meta.micStatusReason || null,
+        micPeakRms: meta.micPeakRms ?? null,
       });
     }
     return json(res, 200, { ok: true, dataDir: DATA_DIR, sessionsDir: SESSIONS_DIR, nextCouple: coupleCounter.next || 1, sessions: out });

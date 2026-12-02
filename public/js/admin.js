@@ -96,6 +96,7 @@
     loadPreviewScare();
     startPreviewCamera(); sizePreview();
     renderCamSelect();
+    if (status) renderMicHealth(status.micHealth, status.lastMicHealth);
   }
 
   async function loadPreviewScare() {
@@ -418,6 +419,7 @@
     if (hs.dataset.html !== hostHtml) { hs.innerHTML = hostHtml; hs.dataset.html = hostHtml; if (settings) hs.value = settings.share.host; }
     $('#printCount').textContent = `Sheets printed: ${s.prints}`;
     renderLights(s.lights); renderWiz(s.wiz); renderMicSelect();
+    renderMicHealth(s.micHealth, s.lastMicHealth);
     const t = s.tunnel || {};
     const label = { online: 'Internet link online', starting: 'Connecting…', offline: 'Internet link offline', missing: 'Tunnel tool not installed', off: 'Internet link off (booth Wi-Fi only)' }[t.status] || t.status;
     const ts = $('#tunnelStatus');
@@ -545,9 +547,112 @@
   $('#restartLink').addEventListener('click', async () => { try { await api('/api/admin/restart-link', { json: {} }); toast('Restarting the internet link…', true); } catch (e) { toast(e.message); } });
   $('#resetPrints').addEventListener('click', async () => { if (confirm('Reset the printed-sheets counter to 0?')) { try { await api('/api/admin/reset-prints', { json: {} }); } catch (e) { toast(e.message); } } });
 
+  const MIC_REASON_LABELS = {
+    ok: 'Audio OK',
+    checking: 'Checking signal…',
+    idle: 'Standby (waiting for session)',
+    disabled: 'Mic recording off',
+    no_audio_track: 'No mic / audio track missing',
+    track_ended: 'Disconnected (track ended)',
+    track_muted: 'Muted (hardware / OS mute)',
+    silent_signal: 'Silent (near-zero signal)',
+    context_suspended: 'Click display window to unlock audio',
+  };
+  let lastLoggedMicAlert = '';
+  function renderMicHealth(mh, lastMh) {
+    const recAudioOn = !!(settings ? (settings.record && settings.record.enabled && settings.record.audio) : true);
+    const displayUp = !!(status && status.displayOnline);
+    const m = mh || { micStatusReason: recAudioOn ? 'idle' : 'disabled', micAudioDetected: null, micPeakRms: 0, micCurrentRms: 0, micDeviceLabel: '' };
+    const reason = !recAudioOn ? 'disabled' : (m.micStatusReason || 'idle');
+    const bad = displayUp && recAudioOn && reason !== 'disabled' && (
+      m.micAudioDetected === false ||
+      m.micTrackEnded ||
+      m.micPresent === false ||
+      ['no_audio_track', 'track_ended', 'track_muted', 'silent_signal'].includes(reason)
+    );
+    const good = displayUp && recAudioOn && (m.micAudioDetected === true || reason === 'ok');
+    const warn = !displayUp || !recAudioOn || ['idle', 'checking', 'context_suspended'].includes(reason);
+    if ($('#pMic')) pill('#pMic', good, warn && !bad);
+
+    const banner = $('#micAlertBanner'), bannerSub = $('#micAlertBannerSub');
+    if (banner) {
+      banner.hidden = !bad;
+      if (bad && bannerSub) {
+        const dev = m.micDeviceLabel || (settings && settings.record && settings.record.micLabel) || 'Default microphone';
+        const hint = (reason === 'no_audio_track' || reason === 'track_ended' || m.micPresent === false)
+          ? 'Microphone appears unplugged or unavailable — check USB/audio cable connection or wireless receiver power.'
+          : 'Check mic cable connection, physical mute/power switch, or wireless receiver battery.';
+        bannerSub.textContent = `${hint} (Reason: ${MIC_REASON_LABELS[reason] || reason} · Device: ${dev})`;
+      }
+    }
+    const alertKey = bad ? `${m.sessionId || 'idle'}:${reason}` : '';
+    if (alertKey && alertKey !== lastLoggedMicAlert) {
+      lastLoggedMicAlert = alertKey;
+      log(`⚠ No Mic Audio Detected (${MIC_REASON_LABELS[reason] || reason})`);
+    } else if (!bad) {
+      lastLoggedMicAlert = '';
+    }
+
+    const activeDev = m.micDeviceLabel || (settings && settings.record && settings.record.micLabel) || ((status && status.camera && status.camera.mics && status.camera.mics[0] && status.camera.mics[0].label) || 'Default microphone');
+    const peakStr = typeof m.micPeakRms === 'number' ? m.micPeakRms.toFixed(4) : '0.0000';
+    const curStr = typeof m.micCurrentRms === 'number' ? m.micCurrentRms.toFixed(4) : '0.0000';
+    const badgeCls = good ? 'ok' : bad ? 'bad' : reason === 'checking' || reason === 'context_suspended' ? 'warn' : '';
+    const badgeTxt = !displayUp ? 'Display offline' : (MIC_REASON_LABELS[reason] || reason);
+
+    if ($('#stMic')) {
+      if (!displayUp) {
+        $('#stMic').innerHTML = '<span class="muted">Waiting for display…</span>';
+      } else if (!recAudioOn) {
+        $('#stMic').innerHTML = '<span class="muted">Off in Session video settings</span>';
+      } else {
+        $('#stMic').innerHTML = `<span class="mic-badge ${badgeCls}">${esc(badgeTxt)}</span>` +
+          `<div class="small ${bad ? '' : 'muted'}" style="${bad ? 'color:#ff9a9a;margin-top:4px' : 'margin-top:4px'}">${esc(activeDev)} · Peak RMS ${peakStr}</div>`;
+      }
+    }
+
+    if ($('#micDiagBadge')) {
+      $('#micDiagBadge').className = 'mic-badge ' + badgeCls;
+      $('#micDiagBadge').textContent = badgeTxt;
+    }
+    if ($('#micDiagRms')) {
+      $('#micDiagRms').textContent = `RMS: ${curStr} · Peak: ${peakStr} (${reason})`;
+    }
+    if ($('#micDiagMeter')) {
+      $('#micDiagMeter').classList.toggle('bad', bad);
+      const bar = $('#micDiagMeter i');
+      // Visual scale: normal speech RMS 0.02–0.15 maps cleanly across the meter
+      const level = m.active ? (m.micCurrentRms || 0) : (m.micPeakRms || 0);
+      const pct = Math.max(0, Math.min(100, Math.round(Math.sqrt(Math.min(1, level / 0.18)) * 100)));
+      if (bar) bar.style.width = (recAudioOn && displayUp ? pct : 0) + '%';
+    }
+    if ($('#micDiagDevice')) {
+      $('#micDiagDevice').textContent = 'Active device: ' + (recAudioOn ? activeDev : 'Disabled');
+    }
+    if ($('#micDiagLast')) {
+      const lm = lastMh || (status && status.lastMicHealth);
+      if (!lm) {
+        $('#micDiagLast').textContent = 'Last session: No recorded session yet';
+      } else {
+        const who = lm.coupleNo ? `Couple ${lm.coupleNo}` : (lm.sessionId || 'Previous');
+        const det = lm.micAudioDetected === true
+          ? `Audio detected ✓ (peak RMS ${(Number(lm.micPeakRms) || 0).toFixed(4)})`
+          : lm.micAudioDetected === false
+            ? `No mic audio ✕ (${lm.micStatusReason || 'silent'})`
+            : `${lm.micStatusReason || 'n/a'}`;
+        $('#micDiagLast').innerHTML = `Last session (<b>${esc(who)}</b>): <span style="color:${lm.micAudioDetected === false ? '#ff9a9a' : lm.micAudioDetected === true ? '#9fd8a2' : 'inherit'}">${esc(det)}</span>`;
+      }
+    }
+  }
+
   SB.connect('admin', {
     settings: onSettings,
     status: onStatus,
+    state: (st) => {
+      if (st && st.micHealth) {
+        if (status) status.micHealth = st.micHealth;
+        renderMicHealth(st.micHealth, status && status.lastMicHealth);
+      }
+    },
     testResult: (r) => {
       if (r.kind === 'print') { toast(r.message, r.ok !== false); log(r.message); return; }
       if (!r.ok) { toast('Test scare failed: ' + r.error); log('Test failed: ' + r.error); return; }

@@ -515,6 +515,242 @@
     return p;
   }
 
+  // ---------------------------------------------------------------- mic health monitor (non-intrusive AnalyserNode, never routed to speakers)
+  let micMonCtx = null;
+  const micMon = { timer: null, source: null, analyser: null, track: null, cleanupTrack: null, state: null };
+
+  function emitMicHealth(st, force = false, isFinal = false) {
+    if (!st) return;
+    try {
+      const now = performance.now();
+      const changed = st.micStatusReason !== st.lastSentReason || st.micAudioDetected !== st.lastSentDetected || st.micMutedByTrack !== st.lastSentMuted || st.micTrackEnded !== st.lastSentEnded;
+      if (!force && !isFinal && !changed && now - st.lastSentAt < 1500) return;
+      st.lastSentAt = now;
+      st.lastSentReason = st.micStatusReason;
+      st.lastSentDetected = st.micAudioDetected;
+      st.lastSentMuted = st.micMutedByTrack;
+      st.lastSentEnded = st.micTrackEnded;
+      report({
+        type: 'micHealth',
+        sessionId: st.sessionId,
+        active: !isFinal,
+        final: !!isFinal,
+        micPresent: !!st.micPresent,
+        micMutedByTrack: !!st.micMutedByTrack,
+        micTrackEnded: !!st.micTrackEnded,
+        micAudioDetected: st.micAudioDetected,
+        micPeakRms: st.micPeakRms,
+        micCurrentRms: st.micCurrentRms,
+        micStatusReason: st.micStatusReason,
+        micDeviceLabel: st.micDeviceLabel || '',
+      });
+    } catch (_) {}
+  }
+
+  function stopMicMonitor(sendFinal = false) {
+    const st = micMon.state;
+    if (micMon.timer) { clearInterval(micMon.timer); micMon.timer = null; }
+    if (micMon.cleanupTrack) { try { micMon.cleanupTrack(); } catch (_) {} micMon.cleanupTrack = null; }
+    if (micMon.source) { try { micMon.source.disconnect(); } catch (_) {} micMon.source = null; }
+    if (micMon.analyser) { try { micMon.analyser.disconnect(); } catch (_) {} micMon.analyser = null; }
+    micMon.track = null;
+    micMon.state = null;
+    if (sendFinal && st) {
+      try {
+        if (st.micStatusReason === 'checking') {
+          if (st.everDetected) { st.micAudioDetected = true; st.micStatusReason = 'ok'; }
+          else if (micMonCtx && micMonCtx.state !== 'running') { st.micAudioDetected = null; st.micStatusReason = 'context_suspended'; }
+          else { st.micAudioDetected = false; st.micStatusReason = 'silent_signal'; }
+        }
+        st.micCurrentRms = 0;
+        emitMicHealth(st, true, true);
+      } catch (_) {}
+    }
+  }
+
+  function startMicMonitor(sessionId, stream, fallbackLabel) {
+    try {
+      stopMicMonitor(false);
+      const tracks = stream && typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks() : [];
+      if (!tracks.length) {
+        const missing = {
+          sessionId, micPresent: false, micMutedByTrack: false, micTrackEnded: false,
+          micAudioDetected: false, micPeakRms: 0, micCurrentRms: 0,
+          micStatusReason: 'no_audio_track', micDeviceLabel: String(fallbackLabel || '').slice(0, 180),
+          lastSentAt: 0, lastSentReason: '', lastSentDetected: undefined,
+        };
+        emitMicHealth(missing, true, true);
+        return;
+      }
+      const track = tracks[0];
+      const label = String(track.label || fallbackLabel || 'Microphone').slice(0, 180);
+      const ended = track.readyState === 'ended';
+      const muted = !!track.muted || !track.enabled;
+      const st = {
+        sessionId,
+        micPresent: true,
+        micMutedByTrack: muted,
+        micTrackEnded: ended,
+        micAudioDetected: (ended || muted) ? false : null,
+        everDetected: false,
+        micPeakRms: 0,
+        micCurrentRms: 0,
+        micStatusReason: ended ? 'track_ended' : muted ? 'track_muted' : 'checking',
+        micDeviceLabel: label,
+        startedAt: performance.now(),
+        deadZeroSince: 0,
+        noiseFloor: 0.001,
+        floorSamples: 0,
+        voiceHits: 0,
+        lastSentAt: 0,
+        lastSentReason: '',
+        lastSentDetected: undefined,
+        lastSentMuted: undefined,
+        lastSentEnded: undefined,
+      };
+      micMon.state = st;
+      micMon.track = track;
+
+      const onEnded = () => { if (micMon.state !== st) return; st.micTrackEnded = true; st.micAudioDetected = false; st.micStatusReason = 'track_ended'; emitMicHealth(st, true, false); };
+      const onMute = () => { if (micMon.state !== st) return; st.micMutedByTrack = true; st.micAudioDetected = false; st.micStatusReason = 'track_muted'; emitMicHealth(st, true, false); };
+      const onUnmute = () => {
+        if (micMon.state !== st) return;
+        st.micMutedByTrack = false;
+        if (!st.micTrackEnded && track.readyState !== 'ended') {
+          st.micAudioDetected = st.everDetected ? true : null;
+          st.micStatusReason = st.everDetected ? 'ok' : 'checking';
+          st.startedAt = performance.now();
+          st.deadZeroSince = 0;
+        }
+        emitMicHealth(st, true, false);
+      };
+      track.addEventListener('ended', onEnded);
+      track.addEventListener('mute', onMute);
+      track.addEventListener('unmute', onUnmute);
+      micMon.cleanupTrack = () => {
+        track.removeEventListener('ended', onEnded);
+        track.removeEventListener('mute', onMute);
+        track.removeEventListener('unmute', onUnmute);
+      };
+
+      const AC = window.AudioContext || window.webkitAudioContext;
+      let floatBuf = null, byteBuf = null;
+      if (AC) {
+        try {
+          if (!micMonCtx || micMonCtx.state === 'closed') micMonCtx = new AC();
+          if (micMonCtx.state === 'suspended') micMonCtx.resume().catch(() => {});
+          const src = micMonCtx.createMediaStreamSource(new MediaStream([track]));
+          const an = micMonCtx.createAnalyser();
+          an.fftSize = 1024;
+          an.smoothingTimeConstant = 0.2;
+          // IMPORTANT: Connect source -> analyser ONLY. Never connect to micMonCtx.destination (zero speaker output / echo).
+          src.connect(an);
+          micMon.source = src;
+          micMon.analyser = an;
+          if (typeof an.getFloatTimeDomainData === 'function') floatBuf = new Float32Array(an.fftSize);
+          else byteBuf = new Uint8Array(an.fftSize);
+        } catch (err) {
+          logRemote('Mic analyser setup warning: ' + (err && err.message ? err.message : err));
+        }
+      }
+
+      emitMicHealth(st, true, false);
+
+      micMon.timer = setInterval(() => {
+        if (micMon.state !== st) return;
+        try {
+          const now = performance.now();
+          if (track.readyState === 'ended') {
+            st.micTrackEnded = true; st.micAudioDetected = false; st.micStatusReason = 'track_ended'; st.micCurrentRms = 0;
+            emitMicHealth(st, false, false);
+            return;
+          }
+          if (track.muted || !track.enabled) {
+            st.micMutedByTrack = true; st.micAudioDetected = false; st.micStatusReason = 'track_muted'; st.micCurrentRms = 0;
+            emitMicHealth(st, false, false);
+            return;
+          }
+          st.micMutedByTrack = false;
+          const an = micMon.analyser;
+          if (!an || !micMonCtx || micMonCtx.state !== 'running') {
+            if (micMonCtx && micMonCtx.state === 'suspended') micMonCtx.resume().catch(() => {});
+            st.micStatusReason = st.everDetected ? 'ok' : 'context_suspended';
+            st.micAudioDetected = st.everDetected ? true : null;
+            emitMicHealth(st, false, false);
+            return;
+          }
+          let sumSq = 0, peak = 0, len = 0;
+          if (floatBuf) {
+            an.getFloatTimeDomainData(floatBuf);
+            len = floatBuf.length;
+            for (let i = 0; i < len; i++) {
+              const v = floatBuf[i];
+              const a = v < 0 ? -v : v;
+              if (a > peak) peak = a;
+              sumSq += v * v;
+            }
+          } else if (byteBuf) {
+            an.getByteTimeDomainData(byteBuf);
+            len = byteBuf.length;
+            for (let i = 0; i < len; i++) {
+              const v = (byteBuf[i] - 128) / 128;
+              const a = v < 0 ? -v : v;
+              if (a > peak) peak = a;
+              sumSq += v * v;
+            }
+          }
+          const rms = len ? Math.sqrt(sumSq / len) : 0;
+          const r4 = Math.round(rms * 10000) / 10000;
+          st.micCurrentRms = r4;
+          if (r4 > st.micPeakRms) st.micPeakRms = r4;
+
+          // Dynamic ambient noise-floor calibration on quiet non-zero samples
+          if (rms > 0.00015 && rms < 0.010) {
+            if (st.floorSamples < 8) {
+              st.noiseFloor = Math.max(0.0004, Math.min(0.009, (st.noiseFloor * st.floorSamples + rms) / (st.floorSamples + 1)));
+              st.floorSamples++;
+            } else if (rms < st.noiseFloor * 1.35) {
+              st.noiseFloor = Math.max(0.0004, Math.min(0.009, st.noiseFloor * 0.94 + rms * 0.06));
+            }
+          }
+
+          const thresh = Math.max(0.0032, Math.min(0.016, st.noiseFloor * 2.4));
+          const hasSignal = rms >= thresh || peak >= 0.018;
+          if (hasSignal) {
+            st.voiceHits++;
+            st.deadZeroSince = 0;
+            if (st.voiceHits >= 2 || rms >= 0.011) {
+              st.everDetected = true;
+              st.micAudioDetected = true;
+              st.micStatusReason = 'ok';
+            }
+          } else {
+            if (rms < 0.00012 && peak < 0.0006) {
+              if (!st.deadZeroSince) st.deadZeroSince = now;
+            } else {
+              st.deadZeroSince = 0;
+            }
+            if (!st.everDetected) {
+              const deadZeroTooLong = st.deadZeroSince && (now - st.deadZeroSince >= 2400);
+              const silentTooLong = (now - st.startedAt >= 4500);
+              if (deadZeroTooLong || silentTooLong) {
+                st.micAudioDetected = false;
+                st.micStatusReason = 'silent_signal';
+              }
+            } else if (state.phase === 'shooting' && st.deadZeroSince && (now - st.deadZeroSince >= 5000)) {
+              // Mid-session hardware mute switch / receiver powered off (sustained digital zero)
+              st.micAudioDetected = false;
+              st.micStatusReason = 'silent_signal';
+            }
+          }
+          emitMicHealth(st, false, false);
+        } catch (_) {}
+      }, 200);
+    } catch (e) {
+      logRemote('Mic monitor error: ' + (e && e.message ? e.message : e));
+    }
+  }
+
   // ---------------------------------------------------------------- session video (saved on this PC only)
   const rec = { mr: null, sessionId: null };
   async function startRecording(sessionId) {
@@ -531,6 +767,9 @@
           mic = await navigator.mediaDevices.getUserMedia({ audio: R.micId ? { deviceId: { exact: R.micId } } : true, video: false });
           audioTracks = mic.getAudioTracks();
         } catch (e) { logRemote('Microphone unavailable for the session video: ' + (e.name || e.message)); }
+        startMicMonitor(sessionId, mic, R.micLabel || '');
+      } else {
+        try { report({ type: 'micHealth', sessionId, active: false, final: true, micPresent: false, micMutedByTrack: false, micTrackEnded: false, micAudioDetected: null, micPeakRms: 0, micCurrentRms: 0, micStatusReason: 'disabled', micDeviceLabel: '' }); } catch (_) {}
       }
       if (camRot()) {
         const u = uprightVideoTracks(small);
@@ -570,6 +809,7 @@
       mr.start(2000);
       if (rot && rot.go) rot.go(); // the upright picture starts flowing now, together with the sound
     } catch (e) {
+      stopMicMonitor(false);
       rec.mr = null;
       if (mic) mic.getTracks().forEach(t => t.stop());
       if (rot) rot.stop();
@@ -596,6 +836,7 @@
   }
 
   function stopRecording() {
+    stopMicMonitor(true);
     const mr = rec.mr;
     rec.mr = null; rec.sessionId = null;
     // Call mr.stop() directly WITHOUT mr.requestData() right before it (requestData+stop splits the final MP4 GOP and causes end freeze)
@@ -946,13 +1187,14 @@
   // ------------------------------------------------------------------ audio unlock, wake lock, cursor
   async function checkAudio() {
     await audio.resume();
+    if (micMonCtx && micMonCtx.state === 'suspended') { try { await micMonCtx.resume(); } catch (_) {} }
     $('#sysAudio').classList.toggle('on', !audio.running);
     if (audio.running && settings) syncMusic();
   }
   $('#sysAudio').addEventListener('click', async () => { await checkAudio(); reportCamera(); });
-  document.addEventListener('pointerdown', () => { if (!audio.running) checkAudio(); });
+  document.addEventListener('pointerdown', () => { if (!audio.running || (micMonCtx && micMonCtx.state === 'suspended')) checkAudio(); });
   document.addEventListener('keydown', (e) => {
-    if (!audio.running) checkAudio();
+    if (!audio.running || (micMonCtx && micMonCtx.state === 'suspended')) checkAudio();
     // F11 / F: one press toggles full screen. The page handles it itself, so the browser's own F11
     // full screen and the page's full screen don't fight (that made it take several presses).
     if (e.key === 'F11' || ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey)) {
