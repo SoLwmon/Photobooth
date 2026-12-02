@@ -574,7 +574,6 @@ function settingsPayload() {
 }
 function broadcastSettings() {
   broadcast('settings', settingsPayload());
-  broadcast('state', publicState(), ['controller', 'admin']);
   broadcastStatus();
   if (typeof lights !== 'undefined') { lights.configure(settings); wiz.configure(settings); }
 }
@@ -700,7 +699,6 @@ function publicState() {
     shareOnline: shareOnline(),
     printStatus: state.printStatus, printCopies: state.printCopies, printMax: settings.print.maxCopies, printAuto: state.printAuto,
     printDefault: settings.print.timeoutCopies, printFixed: settings.print.enabled && !settings.print.askGuests, stripsPerPrint: settings.print.layout === '4x6-double' ? settings.print.stripsPerPrint : 1, doneTimeoutSec: settings.timing.doneTimeoutSec, chooseTimeoutSec: settings.timing.chooseTimeoutSec,
-    micHealth: effectiveMicHealth(),
     updatedAt: state.updatedAt,
   };
 }
@@ -1079,7 +1077,7 @@ function handleDisplayReport(body) {
       }
     }
     broadcastStatus();
-    broadcast('state', publicState(), ['controller', 'admin']);
+    broadcast('state', publicState(), ['controller']);
     return { ok: true };
   }
   if (r.type === 'micHealth') {
@@ -1117,7 +1115,6 @@ function handleDisplayReport(body) {
         log('[mic]', sid || '-', mh.micStatusReason, 'detected=' + mh.micAudioDetected, 'peakRms=' + mh.micPeakRms, mh.micDeviceLabel || '');
       }
       state.micHealth = mh;
-      broadcast('state', publicState(), ['controller', 'admin']);
       broadcastStatus();
     }
     return { ok: true };

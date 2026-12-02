@@ -516,20 +516,15 @@
   }
 
   // ---------------------------------------------------------------- mic health monitor (non-intrusive AnalyserNode, never routed to speakers)
+  const MIC_FFT = 256;
+  const micFloatBuf = new Float32Array(MIC_FFT);
+  const micByteBuf = new Uint8Array(MIC_FFT);
   let micMonCtx = null;
   const micMon = { timer: null, source: null, analyser: null, track: null, cleanupTrack: null, state: null };
 
-  function emitMicHealth(st, force = false, isFinal = false) {
+  function sendMicReport(st, isFinal) {
     if (!st) return;
     try {
-      const now = performance.now();
-      const changed = st.micStatusReason !== st.lastSentReason || st.micAudioDetected !== st.lastSentDetected || st.micMutedByTrack !== st.lastSentMuted || st.micTrackEnded !== st.lastSentEnded;
-      if (!force && !isFinal && !changed && now - st.lastSentAt < 1500) return;
-      st.lastSentAt = now;
-      st.lastSentReason = st.micStatusReason;
-      st.lastSentDetected = st.micAudioDetected;
-      st.lastSentMuted = st.micMutedByTrack;
-      st.lastSentEnded = st.micTrackEnded;
       report({
         type: 'micHealth',
         sessionId: st.sessionId,
@@ -540,7 +535,7 @@
         micTrackEnded: !!st.micTrackEnded,
         micAudioDetected: st.micAudioDetected,
         micPeakRms: st.micPeakRms,
-        micCurrentRms: st.micCurrentRms,
+        micCurrentRms: isFinal ? 0 : st.micCurrentRms,
         micStatusReason: st.micStatusReason,
         micDeviceLabel: st.micDeviceLabel || '',
       });
@@ -557,13 +552,23 @@
     micMon.state = null;
     if (sendFinal && st) {
       try {
-        if (st.micStatusReason === 'checking') {
-          if (st.everDetected) { st.micAudioDetected = true; st.micStatusReason = 'ok'; }
-          else if (micMonCtx && micMonCtx.state !== 'running') { st.micAudioDetected = null; st.micStatusReason = 'context_suspended'; }
-          else { st.micAudioDetected = false; st.micStatusReason = 'silent_signal'; }
+        if (st.micTrackEnded) {
+          st.micAudioDetected = false;
+          st.micStatusReason = 'track_ended';
+        } else if (st.micMutedByTrack) {
+          st.micAudioDetected = false;
+          st.micStatusReason = 'track_muted';
+        } else if (st.everDetected) {
+          st.micAudioDetected = true;
+          st.micStatusReason = 'ok';
+        } else if (!micMonCtx || micMonCtx.state !== 'running') {
+          st.micAudioDetected = null;
+          st.micStatusReason = 'context_suspended';
+        } else {
+          st.micAudioDetected = false;
+          st.micStatusReason = 'silent_signal';
         }
-        st.micCurrentRms = 0;
-        emitMicHealth(st, true, true);
+        sendMicReport(st, true);
       } catch (_) {}
     }
   }
@@ -573,13 +578,11 @@
       stopMicMonitor(false);
       const tracks = stream && typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks() : [];
       if (!tracks.length) {
-        const missing = {
+        sendMicReport({
           sessionId, micPresent: false, micMutedByTrack: false, micTrackEnded: false,
           micAudioDetected: false, micPeakRms: 0, micCurrentRms: 0,
           micStatusReason: 'no_audio_track', micDeviceLabel: String(fallbackLabel || '').slice(0, 180),
-          lastSentAt: 0, lastSentReason: '', lastSentDetected: undefined,
-        };
-        emitMicHealth(missing, true, true);
+        }, true);
         return;
       }
       const track = tracks[0];
@@ -597,116 +600,103 @@
         micCurrentRms: 0,
         micStatusReason: ended ? 'track_ended' : muted ? 'track_muted' : 'checking',
         micDeviceLabel: label,
-        startedAt: performance.now(),
-        deadZeroSince: 0,
         noiseFloor: 0.001,
         floorSamples: 0,
         voiceHits: 0,
-        lastSentAt: 0,
-        lastSentReason: '',
-        lastSentDetected: undefined,
-        lastSentMuted: undefined,
-        lastSentEnded: undefined,
+        reportedFault: '',
       };
       micMon.state = st;
       micMon.track = track;
 
-      const onEnded = () => { if (micMon.state !== st) return; st.micTrackEnded = true; st.micAudioDetected = false; st.micStatusReason = 'track_ended'; emitMicHealth(st, true, false); };
-      const onMute = () => { if (micMon.state !== st) return; st.micMutedByTrack = true; st.micAudioDetected = false; st.micStatusReason = 'track_muted'; emitMicHealth(st, true, false); };
+      // Only send immediate reports on hardware track.ended / track.mute; zero periodic network chatter during recording
+      const onEnded = () => {
+        if (micMon.state !== st) return;
+        st.micTrackEnded = true; st.micAudioDetected = false; st.micStatusReason = 'track_ended';
+        if (st.reportedFault !== 'track_ended') { st.reportedFault = 'track_ended'; sendMicReport(st, false); }
+      };
+      const onMute = () => {
+        if (micMon.state !== st) return;
+        st.micMutedByTrack = true; st.micAudioDetected = false; st.micStatusReason = 'track_muted';
+        if (st.reportedFault !== 'track_muted') { st.reportedFault = 'track_muted'; sendMicReport(st, false); }
+      };
       const onUnmute = () => {
         if (micMon.state !== st) return;
         st.micMutedByTrack = false;
+        st.reportedFault = '';
         if (!st.micTrackEnded && track.readyState !== 'ended') {
           st.micAudioDetected = st.everDetected ? true : null;
           st.micStatusReason = st.everDetected ? 'ok' : 'checking';
-          st.startedAt = performance.now();
-          st.deadZeroSince = 0;
         }
-        emitMicHealth(st, true, false);
       };
       track.addEventListener('ended', onEnded);
       track.addEventListener('mute', onMute);
       track.addEventListener('unmute', onUnmute);
       micMon.cleanupTrack = () => {
-        track.removeEventListener('ended', onEnded);
-        track.removeEventListener('mute', onMute);
-        track.removeEventListener('unmute', onUnmute);
+        try { track.removeEventListener('ended', onEnded); } catch (_) {}
+        try { track.removeEventListener('mute', onMute); } catch (_) {}
+        try { track.removeEventListener('unmute', onUnmute); } catch (_) {}
       };
 
+      if (ended || muted) {
+        st.reportedFault = st.micStatusReason;
+        sendMicReport(st, false);
+      }
+
       const AC = window.AudioContext || window.webkitAudioContext;
-      let floatBuf = null, byteBuf = null;
+      let useFloat = false;
       if (AC) {
         try {
           if (!micMonCtx || micMonCtx.state === 'closed') micMonCtx = new AC();
           if (micMonCtx.state === 'suspended') micMonCtx.resume().catch(() => {});
           const src = micMonCtx.createMediaStreamSource(new MediaStream([track]));
           const an = micMonCtx.createAnalyser();
-          an.fftSize = 1024;
+          an.fftSize = MIC_FFT;
           an.smoothingTimeConstant = 0.2;
           // IMPORTANT: Connect source -> analyser ONLY. Never connect to micMonCtx.destination (zero speaker output / echo).
           src.connect(an);
           micMon.source = src;
           micMon.analyser = an;
-          if (typeof an.getFloatTimeDomainData === 'function') floatBuf = new Float32Array(an.fftSize);
-          else byteBuf = new Uint8Array(an.fftSize);
-        } catch (err) {
-          logRemote('Mic analyser setup warning: ' + (err && err.message ? err.message : err));
-        }
+          useFloat = typeof an.getFloatTimeDomainData === 'function';
+        } catch (_) {}
       }
 
-      emitMicHealth(st, true, false);
-
+      // Lightweight 400ms local-only sampling (single reused 256-sample buffer, zero network I/O)
       micMon.timer = setInterval(() => {
         if (micMon.state !== st) return;
         try {
-          const now = performance.now();
-          if (track.readyState === 'ended') {
-            st.micTrackEnded = true; st.micAudioDetected = false; st.micStatusReason = 'track_ended'; st.micCurrentRms = 0;
-            emitMicHealth(st, false, false);
-            return;
-          }
-          if (track.muted || !track.enabled) {
-            st.micMutedByTrack = true; st.micAudioDetected = false; st.micStatusReason = 'track_muted'; st.micCurrentRms = 0;
-            emitMicHealth(st, false, false);
-            return;
-          }
+          if (track.readyState === 'ended') { onEnded(); return; }
+          if (track.muted || !track.enabled) { onMute(); return; }
           st.micMutedByTrack = false;
           const an = micMon.analyser;
           if (!an || !micMonCtx || micMonCtx.state !== 'running') {
             if (micMonCtx && micMonCtx.state === 'suspended') micMonCtx.resume().catch(() => {});
-            st.micStatusReason = st.everDetected ? 'ok' : 'context_suspended';
-            st.micAudioDetected = st.everDetected ? true : null;
-            emitMicHealth(st, false, false);
             return;
           }
-          let sumSq = 0, peak = 0, len = 0;
-          if (floatBuf) {
-            an.getFloatTimeDomainData(floatBuf);
-            len = floatBuf.length;
-            for (let i = 0; i < len; i++) {
-              const v = floatBuf[i];
+          let sumSq = 0, peak = 0;
+          if (useFloat) {
+            an.getFloatTimeDomainData(micFloatBuf);
+            for (let i = 0; i < MIC_FFT; i++) {
+              const v = micFloatBuf[i];
               const a = v < 0 ? -v : v;
               if (a > peak) peak = a;
               sumSq += v * v;
             }
-          } else if (byteBuf) {
-            an.getByteTimeDomainData(byteBuf);
-            len = byteBuf.length;
-            for (let i = 0; i < len; i++) {
-              const v = (byteBuf[i] - 128) / 128;
+          } else {
+            an.getByteTimeDomainData(micByteBuf);
+            for (let i = 0; i < MIC_FFT; i++) {
+              const v = (micByteBuf[i] - 128) / 128;
               const a = v < 0 ? -v : v;
               if (a > peak) peak = a;
               sumSq += v * v;
             }
           }
-          const rms = len ? Math.sqrt(sumSq / len) : 0;
+          const rms = Math.sqrt(sumSq / MIC_FFT);
           const r4 = Math.round(rms * 10000) / 10000;
           st.micCurrentRms = r4;
           if (r4 > st.micPeakRms) st.micPeakRms = r4;
 
-          // Dynamic ambient noise-floor calibration on quiet non-zero samples
           if (rms > 0.00015 && rms < 0.010) {
-            if (st.floorSamples < 8) {
+            if (st.floorSamples < 6) {
               st.noiseFloor = Math.max(0.0004, Math.min(0.009, (st.noiseFloor * st.floorSamples + rms) / (st.floorSamples + 1)));
               st.floorSamples++;
             } else if (rms < st.noiseFloor * 1.35) {
@@ -715,40 +705,17 @@
           }
 
           const thresh = Math.max(0.0032, Math.min(0.016, st.noiseFloor * 2.4));
-          const hasSignal = rms >= thresh || peak >= 0.018;
-          if (hasSignal) {
+          if (rms >= thresh || peak >= 0.018) {
             st.voiceHits++;
-            st.deadZeroSince = 0;
             if (st.voiceHits >= 2 || rms >= 0.011) {
               st.everDetected = true;
               st.micAudioDetected = true;
               st.micStatusReason = 'ok';
             }
-          } else {
-            if (rms < 0.00012 && peak < 0.0006) {
-              if (!st.deadZeroSince) st.deadZeroSince = now;
-            } else {
-              st.deadZeroSince = 0;
-            }
-            if (!st.everDetected) {
-              const deadZeroTooLong = st.deadZeroSince && (now - st.deadZeroSince >= 2400);
-              const silentTooLong = (now - st.startedAt >= 4500);
-              if (deadZeroTooLong || silentTooLong) {
-                st.micAudioDetected = false;
-                st.micStatusReason = 'silent_signal';
-              }
-            } else if (state.phase === 'shooting' && st.deadZeroSince && (now - st.deadZeroSince >= 5000)) {
-              // Mid-session hardware mute switch / receiver powered off (sustained digital zero)
-              st.micAudioDetected = false;
-              st.micStatusReason = 'silent_signal';
-            }
           }
-          emitMicHealth(st, false, false);
         } catch (_) {}
-      }, 200);
-    } catch (e) {
-      logRemote('Mic monitor error: ' + (e && e.message ? e.message : e));
-    }
+      }, 400);
+    } catch (_) {}
   }
 
   // ---------------------------------------------------------------- session video (saved on this PC only)

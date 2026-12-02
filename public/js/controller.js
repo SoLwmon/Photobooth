@@ -200,26 +200,6 @@
     act('print', { copies: Number(b.dataset.copies) }, b);
   });
 
-  function renderMicAlert() {
-    const box = $('#micAlert'), sub = $('#micAlertSub');
-    if (!box) return;
-    const recAudioOn = !settings || !settings.record || (settings.record.enabled !== false && settings.record.audio !== false);
-    const mh = state && state.micHealth;
-    const bad = !!(connected && state && state.displayOnline && recAudioOn && mh && mh.micStatusReason !== 'disabled' && (
-      mh.micAudioDetected === false ||
-      mh.micTrackEnded ||
-      mh.micPresent === false ||
-      ['no_audio_track', 'track_ended', 'track_muted', 'silent_signal'].includes(mh.micStatusReason)
-    ));
-    box.hidden = !bad;
-    if (bad && sub) {
-      const reason = mh.micStatusReason;
-      sub.textContent = (reason === 'no_audio_track' || reason === 'track_ended' || mh.micPresent === false)
-        ? 'Microphone appears disconnected — check USB/audio cable connection or wireless receiver power.'
-        : 'Check mic cable connection, physical mute/power switch, or wireless receiver battery.';
-    }
-  }
-
   function updateStatus() {
     const pill = $('#status'), txt = $('#statusText');
     let ok = connected && state && state.displayOnline && state.cameraOk;
@@ -233,7 +213,6 @@
     $('#introNote').textContent = ok ? '' : tr(!connected ? 'reconnecting' : !state || !state.displayOnline ? 'displayOffline' : 'cameraNotReady', 'both');
     const note = $('#idleNote');
     note.textContent = !ok ? tr('gettingReady', 'both') : (note.dataset.msg || (needQueue ? tr('enterQueueHint', 'both') : ''));
-    renderMicAlert();
   }
 
   SB.connect('controller', {

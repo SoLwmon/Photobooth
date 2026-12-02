@@ -549,7 +549,7 @@
 
   const MIC_REASON_LABELS = {
     ok: 'Audio OK',
-    checking: 'Checking signal…',
+    checking: 'Recording (summary on finish)',
     idle: 'Standby (waiting for session)',
     disabled: 'Mic recording off',
     no_audio_track: 'No mic / audio track missing',
@@ -595,7 +595,6 @@
 
     const activeDev = m.micDeviceLabel || (settings && settings.record && settings.record.micLabel) || ((status && status.camera && status.camera.mics && status.camera.mics[0] && status.camera.mics[0].label) || 'Default microphone');
     const peakStr = typeof m.micPeakRms === 'number' ? m.micPeakRms.toFixed(4) : '0.0000';
-    const curStr = typeof m.micCurrentRms === 'number' ? m.micCurrentRms.toFixed(4) : '0.0000';
     const badgeCls = good ? 'ok' : bad ? 'bad' : reason === 'checking' || reason === 'context_suspended' ? 'warn' : '';
     const badgeTxt = !displayUp ? 'Display offline' : (MIC_REASON_LABELS[reason] || reason);
 
@@ -615,14 +614,12 @@
       $('#micDiagBadge').textContent = badgeTxt;
     }
     if ($('#micDiagRms')) {
-      $('#micDiagRms').textContent = `RMS: ${curStr} · Peak: ${peakStr} (${reason})`;
+      $('#micDiagRms').textContent = `Peak RMS: ${peakStr} (${reason})`;
     }
     if ($('#micDiagMeter')) {
       $('#micDiagMeter').classList.toggle('bad', bad);
       const bar = $('#micDiagMeter i');
-      // Visual scale: normal speech RMS 0.02–0.15 maps cleanly across the meter
-      const level = m.active ? (m.micCurrentRms || 0) : (m.micPeakRms || 0);
-      const pct = Math.max(0, Math.min(100, Math.round(Math.sqrt(Math.min(1, level / 0.18)) * 100)));
+      const pct = Math.max(0, Math.min(100, Math.round(Math.sqrt(Math.min(1, (m.micPeakRms || 0) / 0.18)) * 100)));
       if (bar) bar.style.width = (recAudioOn && displayUp ? pct : 0) + '%';
     }
     if ($('#micDiagDevice')) {
@@ -647,12 +644,6 @@
   SB.connect('admin', {
     settings: onSettings,
     status: onStatus,
-    state: (st) => {
-      if (st && st.micHealth) {
-        if (status) status.micHealth = st.micHealth;
-        renderMicHealth(st.micHealth, status && status.lastMicHealth);
-      }
-    },
     testResult: (r) => {
       if (r.kind === 'print') { toast(r.message, r.ok !== false); log(r.message); return; }
       if (!r.ok) { toast('Test scare failed: ' + r.error); log('Test failed: ' + r.error); return; }
