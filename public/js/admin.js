@@ -23,11 +23,95 @@
   function nest(path, val) { const keys = path.split('.'); const out = {}; let cur = out; keys.forEach((k, i) => { if (i === keys.length - 1) cur[k] = val; else cur = cur[k] = {}; }); return out; }
   function fmt(v, path) { return typeof v === 'number' ? (path && /\.levels\./.test(path) ? String(Math.round(v)) : Math.abs(v) < 10 ? v.toFixed(2) : String(Math.round(v))) : String(v); }
 
-  async function savePatch(patch) {
+  // ---- Phone-only confirmation guard (requires tapping Confirm before changes take effect)
+  function isPhoneAdmin() {
+    const isLocalHost = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    if (isLocalHost) return false;
+    const ua = navigator.userAgent || '';
+    if (/Android|iPhone|iPod|Mobile/i.test(ua)) return true;
+    return !!(window.matchMedia && window.matchMedia('(max-width: 820px) and (pointer: coarse)').matches);
+  }
+  let lastServerPayload = null;
+  let pendingPhonePatch = null;
+  let pendingPhoneLabels = new Set();
+  let pendingPhoneAction = null;
+
+  function deepMergePatch(dst, src) {
+    for (const k of Object.keys(src)) {
+      const v = src[k];
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        if (!dst[k] || typeof dst[k] !== 'object' || Array.isArray(dst[k])) dst[k] = {};
+        deepMergePatch(dst[k], v);
+      } else {
+        dst[k] = Array.isArray(v) ? v.slice() : v;
+      }
+    }
+    return dst;
+  }
+  function summarizePatchKeys(obj, prefix = '') {
+    const out = [];
+    for (const k of Object.keys(obj || {})) {
+      const v = obj[k];
+      const next = prefix ? `${prefix}.${k}` : k;
+      if (v && typeof v === 'object' && !Array.isArray(v)) out.push(...summarizePatchKeys(v, next));
+      else out.push(next);
+    }
+    return out;
+  }
+  function prettyFieldName(path) {
+    return path
+      .replace(/^scares\.profiles\.[^.]+\./, 'scare.')
+      .split('.')
+      .map(s => s.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase()))
+      .join(' → ');
+  }
+  function showPhoneConfirmBar(title, sub) {
+    const bar = $('#phoneConfirmBar');
+    if (!bar) return;
+    if ($('#phoneConfirmTitle')) $('#phoneConfirmTitle').textContent = title;
+    if ($('#phoneConfirmSub')) $('#phoneConfirmSub').textContent = sub;
+    bar.hidden = false;
+    document.body.classList.add('has-phone-confirm');
+  }
+  function hidePhoneConfirmBar() {
+    const bar = $('#phoneConfirmBar');
+    if (bar) bar.hidden = true;
+    document.body.classList.remove('has-phone-confirm');
+  }
+  function guardPhoneAction(label, fn) {
+    if (!isPhoneAdmin()) return fn();
+    pendingPhoneAction = { label, fn };
+    showPhoneConfirmBar(
+      `Are you sure you want to "${label}"?`,
+      'Tap Confirm to run this on the booth, or Cancel.'
+    );
+  }
+
+  async function commitSavePatch(patch) {
     try {
       const r = await api('/api/settings', { json: patch });
-      onSettings(r);
-    } catch (e) { toast('Couldn’t save: ' + e.message); }
+      onSettings(r, true);
+      return true;
+    } catch (e) {
+      toast('Couldn’t save: ' + e.message);
+      return false;
+    }
+  }
+  async function savePatch(patch) {
+    if (!isPhoneAdmin()) {
+      await commitSavePatch(patch);
+      return;
+    }
+    pendingPhoneAction = null;
+    if (!pendingPhonePatch) pendingPhonePatch = {};
+    deepMergePatch(pendingPhonePatch, patch);
+    for (const k of summarizePatchKeys(patch)) pendingPhoneLabels.add(prettyFieldName(k));
+    const list = Array.from(pendingPhoneLabels);
+    const summary = list.slice(0, 2).join(', ') + (list.length > 2 ? ` (+${list.length - 2} more)` : '');
+    showPhoneConfirmBar(
+      'Are you sure you want to change this?',
+      (summary ? `Changed: ${summary} · ` : '') + 'Nothing changes on the booth until you tap Confirm.'
+    );
   }
   const throttles = {};
   function throttledSave(key, fn, ms = 120) {
@@ -53,9 +137,11 @@
     document.title = title + ' — Operator console';
     document.body.classList.toggle('theme-romance', romance);
   }
-  function onSettings(p) {
+  function onSettings(p, forceApply = false) {
+    lastServerPayload = p;
+    if (!forceApply && pendingPhonePatch) return;
     applyConsoleTitle(p.settings);
-    const keepLocal = drag || performance.now() - lastLocalEdit < 700;
+    const keepLocal = !forceApply && (drag || performance.now() - lastLocalEdit < 700);
     const sameScare = p.scare && activeId === p.scare.id;
     payload = p; settings = p.settings;
     $('#stripsPerPrintRow').hidden = settings.print.layout !== '4x6-double';
@@ -155,7 +241,17 @@
       try { onSettings(await api('/api/scares?id=' + encodeURIComponent(del.dataset.del), { method: 'DELETE' })); } catch (er) { toast(er.message); }
       return;
     }
-    const item = e.target.closest('.item'); if (item && item.dataset.id !== activeId) savePatch({ scares: { active: item.dataset.id } });
+    const item = e.target.closest('.item');
+    if (item && item.dataset.id !== activeId) {
+      if (isPhoneAdmin()) {
+        $$('#library .item').forEach(el => {
+          const on = el === item;
+          el.classList.toggle('active', on);
+          const r = $('input[type=radio]', el); if (r) r.checked = on;
+        });
+      }
+      savePatch({ scares: { active: item.dataset.id } });
+    }
   });
 
   function uploadFile(url, file) {
@@ -316,8 +412,8 @@
   async function cmd(body) {
     try { await api('/api/admin/command', { json: body }); return true; } catch (e) { toast(e.message); return false; }
   }
-  for (const b of $$('[data-cmd]')) b.addEventListener('click', () => cmd({ cmd: b.dataset.cmd }).then(ok => ok && log('Sent ' + b.dataset.cmd)));
-  $('#testScare').addEventListener('click', async () => { if (await cmd({ cmd: 'testScare', capture: true })) log('Test scare sent to booth…'); });
+  for (const b of $$('[data-cmd]')) b.addEventListener('click', () => guardPhoneAction(b.textContent.trim() || b.dataset.cmd, () => cmd({ cmd: b.dataset.cmd }).then(ok => ok && log('Sent ' + b.dataset.cmd))));
+  $('#testScare').addEventListener('click', () => guardPhoneAction('Test scare on booth', async () => { if (await cmd({ cmd: 'testScare', capture: true })) log('Test scare sent to booth…'); }));
   $('#pvOnDisplay').addEventListener('change', (e) => cmd({ cmd: 'previewOverlay', on: e.target.checked }));
   $('#openDisplay').addEventListener('click', () => window.open('/display', 'scarebooth-display', 'popup'));
   $('#cancelSession').addEventListener('click', async () => {
@@ -342,25 +438,31 @@
   });
   $('#rewindCouple').addEventListener('click', async () => {
     const active = status && status.phase !== 'idle';
-    try {
-      if (active) {
-        const c = status.currentCouple ? `Couple ${status.currentCouple}` : 'this session';
-        if (!confirm(`Cancel ${c} and reuse ${c} for the next guests? (Saved files stay on disk.)`)) return;
+    if (active) {
+      const c = status.currentCouple ? `Couple ${status.currentCouple}` : 'this session';
+      if (!confirm(`Cancel ${c} and reuse ${c} for the next guests? (Saved files stay on disk.)`)) return;
+      try {
         const r = await api('/api/admin/cancel', { json: {} });
         toast(`Cancelled — next couple is still Couple ${r.nextCouple}.`, true);
-      } else {
-        const r = await api('/api/admin/couple', { json: { action: 'cancelLast' } });
-        toast(`Next couple set back to Couple ${r.nextCouple} (previous files kept).`, true);
-      }
-    } catch (e) { toast(e.message); }
+      } catch (e) { toast(e.message); }
+    } else {
+      guardPhoneAction('Reuse previous Couple #', async () => {
+        try {
+          const r = await api('/api/admin/couple', { json: { action: 'cancelLast' } });
+          toast(`Next couple set back to Couple ${r.nextCouple} (previous files kept).`, true);
+        } catch (e) { toast(e.message); }
+      });
+    }
   });
-  $('#setCoupleBtn').addEventListener('click', async () => {
+  $('#setCoupleBtn').addEventListener('click', () => {
     const n = parseInt($('#nextCoupleInput').value, 10);
     if (!Number.isFinite(n) || n < 1) return toast('Enter a couple number of 1 or higher.');
-    try {
-      const r = await api('/api/admin/couple', { json: { next: n } });
-      toast(`Next session will be Couple ${r.nextCouple}.`, true);
-    } catch (e) { toast(e.message); }
+    guardPhoneAction(`Set next Couple # to ${n}`, async () => {
+      try {
+        const r = await api('/api/admin/couple', { json: { next: n } });
+        toast(`Next session will be Couple ${r.nextCouple}.`, true);
+      } catch (e) { toast(e.message); }
+    });
   });
   $('#resetAll').addEventListener('click', async () => {
     if (!confirm('Reset every setting (prompts, timing, placement…) to the defaults? Uploaded files are kept.')) return;
@@ -472,11 +574,13 @@
   }
   $('#lightsRefresh').addEventListener('click', loadLightPorts);
   $('#lightsReconnect').addEventListener('click', () => api('/api/lights/reconnect', { json: {} }).then(() => toast('Reconnecting to the lights…', true)).catch(e => toast(e.message)));
-  for (const b of $$('[data-light]')) b.addEventListener('click', async () => {
+  for (const b of $$('[data-light]')) b.addEventListener('click', () => {
     if (!settings.lights.enabled && !settings.wiz.enabled) return toast('Turn on the lights box or the WiZ bulb first.');
-    const ms = b.dataset.light === 'scare' ? Math.round(settings.timing.burstDurationSec * 1000 + settings.lights.scareFlashExtraMs) : settings.timing.flashMs;
-    try { await api('/api/lights/cue', { json: { cue: b.dataset.light, ms } }); } catch (e) { toast(e.message); }
-    if (b.dataset.light === 'scare') setTimeout(() => api('/api/lights/cue', { json: { cue: 'session' } }).catch(() => {}), ms + settings.lights.revertDelayMs);
+    guardPhoneAction(b.textContent.trim() || ('Test ' + b.dataset.light + ' lights'), async () => {
+      const ms = b.dataset.light === 'scare' ? Math.round(settings.timing.burstDurationSec * 1000 + settings.lights.scareFlashExtraMs) : settings.timing.flashMs;
+      try { await api('/api/lights/cue', { json: { cue: b.dataset.light, ms } }); } catch (e) { toast(e.message); }
+      if (b.dataset.light === 'scare') setTimeout(() => api('/api/lights/cue', { json: { cue: 'session' } }).catch(() => {}), ms + settings.lights.revertDelayMs);
+    });
   });
   setTimeout(loadLightPorts, 600);
   function renderLights(L) {
@@ -864,7 +968,7 @@
       if (repSub) repSub.textContent = activeGuest ? `Paused during "${s.phase}"` : 'Reprint latest finished strip · 10s cooldown';
     }
   }
-  if ($('#recReprintBtn')) $('#recReprintBtn').addEventListener('click', async () => {
+  if ($('#recReprintBtn')) $('#recReprintBtn').addEventListener('click', () => guardPhoneAction('Reprint Last Strip', async () => {
     const btn = $('#recReprintBtn'), sub = $('#recReprintSub');
     btn.disabled = true;
     try {
@@ -888,7 +992,7 @@
         if (status) renderRecoveryState(status);
       }
     }
-  });
+  }));
   async function sendRecoveryReset(force) {
     const btn = $('#recResetBtn'), sub = $('#recResetSub');
     if (btn) btn.disabled = true;
@@ -913,11 +1017,14 @@
       toast(e.message);
     }
   }
-  if ($('#recResetBtn')) $('#recResetBtn').addEventListener('click', () => sendRecoveryReset(false));
+  if ($('#recResetBtn')) $('#recResetBtn').addEventListener('click', () => {
+    if (status && status.phase !== 'idle') return sendRecoveryReset(false); // active session already triggers two-step Force Reset row
+    guardPhoneAction('Reset Stuck Session', () => sendRecoveryReset(false));
+  });
   if ($('#recForceConfirmBtn')) $('#recForceConfirmBtn').addEventListener('click', () => sendRecoveryReset(true));
   if ($('#recForceCancelBtn')) $('#recForceCancelBtn').addEventListener('click', () => { hideForceReset(); showRecoveryMsg('Session kept running.', ''); });
 
-  if ($('#recTestBtn')) $('#recTestBtn').addEventListener('click', async () => {
+  if ($('#recTestBtn')) $('#recTestBtn').addEventListener('click', () => guardPhoneAction('Test Lights & Mic', async () => {
     const btn = $('#recTestBtn'), sub = $('#recTestSub');
     btn.disabled = true;
     try {
@@ -940,6 +1047,47 @@
         btn.disabled = false;
         if (status) renderRecoveryState(status);
       }
+    }
+  }));
+
+  if ($('#phoneConfirmYes')) $('#phoneConfirmYes').addEventListener('click', async () => {
+    const yesBtn = $('#phoneConfirmYes');
+    if (pendingPhoneAction) {
+      const act = pendingPhoneAction;
+      pendingPhoneAction = null;
+      if (!pendingPhonePatch) hidePhoneConfirmBar();
+      await act.fn();
+      return;
+    }
+    if (!pendingPhonePatch) { hidePhoneConfirmBar(); return; }
+    const patchToSend = pendingPhonePatch;
+    pendingPhonePatch = null;
+    pendingPhoneLabels.clear();
+    yesBtn.disabled = true;
+    yesBtn.textContent = 'Saving…';
+    const ok = await commitSavePatch(patchToSend);
+    yesBtn.disabled = false;
+    yesBtn.textContent = '✓ Confirm';
+    hidePhoneConfirmBar();
+    if (ok) toast('Change confirmed & saved!', true, 3000);
+    else if (lastServerPayload) onSettings(lastServerPayload, true);
+  });
+
+  if ($('#phoneConfirmNo')) $('#phoneConfirmNo').addEventListener('click', () => {
+    for (const k of Object.keys(throttles)) clearTimeout(throttles[k]);
+    pendingPhoneAction = null;
+    const hadPatch = !!pendingPhonePatch;
+    pendingPhonePatch = null;
+    pendingPhoneLabels.clear();
+    lastLocalEdit = 0;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    hidePhoneConfirmBar();
+    if (hadPatch && lastServerPayload) {
+      onSettings(lastServerPayload, true);
+      if (status) onStatus(status);
+      if ($('#printerSelect') && settings) $('#printerSelect').value = settings.print.printerName || '';
+      if ($('#lightsPort') && settings) $('#lightsPort').value = settings.lights.port || 'auto';
+      toast('Change cancelled — reverted to booth settings.', false, 2500);
     }
   });
   if ($('#adminLogoutBtn')) $('#adminLogoutBtn').addEventListener('click', async () => {

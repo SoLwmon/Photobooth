@@ -246,3 +246,41 @@ legend label { margin: 0; }
   .cloud-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .cloud-stat { flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 8px 6px; }
 }
+
+/* ---- Phone-only confirmation bar before applying settings / commands ---- */
+.phone-confirm-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 60;
+  background: linear-gradient(180deg, #240c10, #16080a);
+  border: 1.5px solid #ff7b89;
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.85), 0 0 24px rgba(224, 36, 47, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.phone-confirm-bar[hidden] { display: none; }
+.phone-confirm-text b {
+  display: block;
+  font-size: 15px;
+  color: #ffe4e8;
+  margin-bottom: 3px;
+}
+.phone-confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.phone-confirm-actions .btn.small {
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  font-weight: 600;
+}
+body.has-phone-confirm .grid {
+  padding-bottom: 165px;
+}
