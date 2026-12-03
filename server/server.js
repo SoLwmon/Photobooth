@@ -1599,8 +1599,15 @@ async function route(req, res) {
   if (p === '/events' && req.method === 'GET') {
     const role = ['display', 'controller', 'admin'].includes(url.searchParams.get('role')) ? url.searchParams.get('role') : 'controller';
     if ((role === 'display' || role === 'admin') && !adminAllowed(req)) return denyAdminApi(req, res);
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-    res.write('retry: 1500\n\n');
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate, no-transform',
+      'Content-Encoding': 'identity',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    if (req.socket.setNoDelay) req.socket.setNoDelay(true);
+    res.write('retry: 1500\n:' + ' '.repeat(2048) + '\n\n');
     const id = crypto.randomUUID();
     clients.set(id, { res, role, ip: req.socket.remoteAddress, since: Date.now() });
     req.socket.setKeepAlive(true);

@@ -643,10 +643,12 @@
     }
   }
 
+  let lastSseAt = 0;
   SB.connect('admin', {
-    settings: onSettings,
-    status: onStatus,
+    settings: (p) => { lastSseAt = Date.now(); onSettings(p); },
+    status: (s) => { lastSseAt = Date.now(); onStatus(s); },
     testResult: (r) => {
+      lastSseAt = Date.now();
       if (r.kind === 'print') { toast(r.message, r.ok !== false); log(r.message); return; }
       if (!r.ok) { toast('Test scare failed: ' + r.error); log('Test failed: ' + r.error); return; }
       const msg = `Test scare OK — visible ${r.scareStartToVisibleMs} ms after trigger; ${r.frames} reaction frames over ${(r.burstSpanMs / 1000).toFixed(2)} s` +
@@ -656,6 +658,25 @@
     scarePerf: showScarePerf,
     connection: (on) => { connected = on; pill('#pServer', on); if (!on) toast('Lost connection to the ScareBooth server. Is its window still open?'); },
   });
+
+  // Immediate HTTP bootstrap + remote tunnel fallback (Cloudflare / mobile Safari can buffer EventSource frames)
+  function syncAdminSnapshot(includeSettings) {
+    if (includeSettings || !settings) {
+      api('/api/settings').then(p => { pill('#pServer', true); onSettings(p); }).catch(() => {});
+    }
+    api('/api/status').then(s => { pill('#pServer', true); onStatus(s); }).catch(() => {});
+  }
+  syncAdminSnapshot(true);
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') syncAdminSnapshot(true);
+    });
+    setInterval(() => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSseAt > 6000) {
+        syncAdminSnapshot(!settings);
+      }
+    }, 6000);
+  }
 
   /** How smoothly the last scare played on the booth screen, with a plain-language reason if it lagged. */
   function showScarePerf(p) {
