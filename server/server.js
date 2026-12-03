@@ -1290,7 +1290,11 @@ async function serveFile(req, res, filePath, opts = {}) {
     'Cache-Control': opts.cache || 'no-cache',
     'Last-Modified': st.mtime.toUTCString(),
   };
-  if (opts.download) headers['Content-Disposition'] = `attachment; filename="${opts.download}"`;
+  if (opts.download) {
+    const safeDl = String(opts.download).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'scarebooth-strip.jpg';
+    headers['Content-Disposition'] = `attachment; filename="${safeDl}"`;
+    headers['X-Content-Type-Options'] = 'nosniff';
+  }
   const range = req.headers.range;
   if (range && /^bytes=\d*-\d*$/.test(range)) {
     let [s, e] = range.slice(6).split('-');
@@ -1733,10 +1737,24 @@ async function route(req, res) {
 }
 
 const qrScannedFor = new Set();
+function findSharedStrip(dir) {
+  try {
+    return fs.readdirSync(dir).find(f => /^(couple_\d+_)?strip\.(jpg|jpeg|png)$/i.test(f)) || null;
+  } catch (_) { return null; }
+}
 function serveShare(req, res, url, p) {
-  const [, , token, file] = p.split('/');
+  const parts = p.split('/');
+  if (parts.length > 4) return notFound(res);
+  const [, , token, file] = parts;
   const sid = shareTokens.get(token || '');
   if (!sid || !settings.share.enabled) return sharePage(res, null);
+  const dir = sessionDir(sid);
+  if (file === 'download' || (!file && url.searchParams.get('download'))) {
+    const sfile = findSharedStrip(dir);
+    if (!sfile) return notFound(res);
+    const ext = path.extname(sfile).toLowerCase() === '.png' ? '.png' : '.jpg';
+    return serveFile(req, res, path.join(dir, sfile), { download: `scarebooth-strip${ext}`, cache: 'no-store' });
+  }
   if (!file) {
     // the guests scanned the QR code: the session video can finish (a few seconds later, for their reaction)
     if (!qrScannedFor.has(sid)) {
@@ -1745,74 +1763,91 @@ function serveShare(req, res, url, p) {
     }
     return sharePage(res, sid, token);
   }
-  if (!/^(couple_\d+_)?(strip|photo[1-3]|reaction_\d{2})\.jpg$/.test(file)) return notFound(res);
-  const slug = String(settings.strip.title || 'ScareBooth').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'ScareBooth';
-  const dl = url.searchParams.get('download') ? (/^couple_\d+_/.test(file) ? `${slug}_${file}` : `${slug}_${sid.slice(0, 10)}_${file}`) : null;
-  return serveFile(req, res, path.join(sessionDir(sid), file), { download: dl, cache: /^(couple_\d+_)?strip\.jpg$/.test(file) ? 'no-cache' : 'private, max-age=3600' });
+  if (!/^(couple_\d+_)?(strip|photo[1-3]|reaction_\d{2})\.(jpg|jpeg|png)$/i.test(file)) return notFound(res);
+  const isStrip = /^(couple_\d+_)?strip\./i.test(file);
+  const ext = path.extname(file).toLowerCase() === '.png' ? '.png' : '.jpg';
+  const wantDl = !!url.searchParams.get('download');
+  const dl = wantDl ? (isStrip ? `scarebooth-strip${ext}` : `scarebooth-${file.replace(/[^\w.-]+/g, '-')}`) : null;
+  return serveFile(req, res, path.join(dir, file), { download: dl, cache: wantDl ? 'no-store' : (isStrip ? 'no-cache' : 'private, max-age=3600') });
 }
 
 function htmlEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 /**
- * The Download strip button. A plain download link does nothing in WeChat / Instagram / other in-app browsers
- * and on iPhones (the file goes to the Files app at best), and Android Chrome blocks downloads over http://.
- * So: on HTTPS, open the phone's share sheet with the picture (Save Image); in in-app browsers and on iPhone/iPad,
- * show the strip full screen so it can be pressed and held to save; elsewhere keep the normal download.
+ * Hybrid best-of-both download enhancement:
+ * - Android Chrome & Android built-in Camera QR scanners: NEVER hijacked — the native <a href="/d/<token>/download" download="scarebooth-strip.jpg">
+ *   HTTP attachment download runs directly (zero double-fetch on Android, zero navigator.share hang in Android WebViews).
+ * - iPhone / iPad Safari (HTTPS): opens the native iOS Share Sheet ("Save Image" -> Apple Photos Camera Roll instead of the Files app).
+ * - Social chat apps (WeChat, Instagram, XiaoHongShu, WhatsApp, etc.) & iOS fallback: opens a full-screen press-and-hold viewer.
  */
-function saveScript(token, T, file) {
+function saveEnhancer(token, T, file, dlName, mime) {
   const src = `/d/${token}/${file}`;
   return `<div id="viewer" role="dialog"><img src="${src}" alt=""><p>${T.hold}</p><button type="button" id="vclose">${T.close}</button></div>
 <script>(function(){
-  var btn=document.getElementById('dl'),viewer=document.getElementById('viewer'),file=null,ua=navigator.userAgent;
-  var inApp=/MicroMessenger|WeChat|Instagram|FBAN|FBAV|FB_IAB|Line\\/|WhatsApp|TikTok|musical_ly|Snapchat|Twitter|XiaoHongShu|Weibo|QQ\\//i.test(ua);
-  var ios=/iPhone|iPad|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-  // fetch the strip ahead of time: the share sheet must open straight from the tap
-  if(window.isSecureContext&&navigator.canShare&&window.File&&!inApp){
+  var btn=document.getElementById('dl'),viewer=document.getElementById('viewer'),iosFile=null,ua=navigator.userAgent||'';
+  var socialInApp=/MicroMessenger|WeChat|Instagram|FBAN|FBAV|FB_IAB|Line\\/|WhatsApp|TikTok|musical_ly|Snapchat|Twitter|XiaoHongShu|Weibo|QQ\\//i.test(ua);
+  var ios=/iPhone|iPad|iPod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  if(ios&&!socialInApp&&window.isSecureContext&&navigator.canShare&&window.File){
     fetch('${src}').then(function(r){return r.blob();}).then(function(b){
-      var f=new File([b],'photo-strip.jpg',{type:'image/jpeg'});
-      if(navigator.canShare({files:[f]}))file=f;
+      var f=new File([b],'${dlName}',{type:'${mime}'});
+      if(navigator.canShare({files:[f]}))iosFile=f;
     }).catch(function(){});
   }
   function show(){viewer.classList.add('on');}
   document.getElementById('vclose').onclick=function(){viewer.classList.remove('on');};
   btn.addEventListener('click',function(e){
-    if(file){e.preventDefault();navigator.share({files:[file]}).catch(function(err){if(err&&err.name!=='AbortError')show();});return;}
-    if(inApp||ios){e.preventDefault();show();}
+    if(ios&&iosFile){e.preventDefault();navigator.share({files:[iosFile]}).catch(function(err){if(err&&err.name!=='AbortError')show();});return;}
+    if(socialInApp||ios){e.preventDefault();show();}
   });
 })();</script>`;
 }
 function sharePage(res, sid, token) {
   const theme = settings.theme.name, title = htmlEsc(settings.strip.title || 'ScareBooth');
   const head = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — your photos</title><link rel="icon" href="/assets/favicon.svg"><link rel="stylesheet" href="/css/theme.css"><link rel="stylesheet" href="/css/romance.css"><style>
-    body{overflow:auto;background:radial-gradient(ellipse at 50% 0%,#2a0a0e,#070405 60%);text-align:center;padding:28px 18px 60px}
+    html,body{height:auto;min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch}
+    body{background:radial-gradient(ellipse at 50% 0%,#2a0a0e,#070405 60%);text-align:center;padding:28px 18px 60px}
     body.theme-romance{background:linear-gradient(180deg,#ffe9f0,#fbd3e0)}
     .logo{font-size:clamp(34px,11vw,56px);margin:6px 0 4px}.strip{width:min(78vw,340px);margin:18px auto;display:block;box-shadow:0 20px 50px #000,0 0 40px rgba(179,18,27,.35)}
+    .strip,.grid img,#viewer img{-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto;pointer-events:auto}
     .btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;width:min(90vw,420px)}
-    p{color:var(--ash);font-size:16px;line-height:1.5;max-width:520px;margin:14px auto}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:520px;margin:18px auto}
-    #viewer{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.92);display:none;flex-direction:column;align-items:center;justify-content:center;padding:16px}#viewer.on{display:flex}#viewer img{max-width:92vw;max-height:78vh;-webkit-touch-callout:default;user-select:auto}#viewer p{color:#fff;margin:14px auto 8px}#viewer button{background:none;border:1px solid #fff8;color:#fff;border-radius:999px;padding:8px 22px;font-size:16px}.grid img{width:100%;display:block;border:2px solid #2a1c1d}h2{font-family:var(--font-type);font-weight:normal;color:var(--bone);margin-top:34px}</style></head><body class="${theme === 'horror' ? 'grain theme-horror' : 'theme-romance share'}">`;
+    p{color:var(--ash);font-size:16px;line-height:1.5;max-width:520px;margin:14px auto}
+    .scanner-note{font-size:14px;line-height:1.45;margin:12px auto 6px;padding:10px 14px;max-width:420px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:var(--bone)}
+    body.theme-romance .scanner-note{background:rgba(255,255,255,.72);border-color:rgba(214,58,110,.26);color:#5b1a35}
+    #viewer{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.92);display:none;flex-direction:column;align-items:center;justify-content:center;padding:16px}#viewer.on{display:flex}#viewer img{max-width:92vw;max-height:78vh}#viewer p{color:#fff;margin:14px auto 8px}#viewer button{background:none;border:1px solid #fff8;color:#fff;border-radius:999px;padding:8px 22px;font-size:16px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:520px;margin:18px auto}
+    .grid img{width:100%;display:block;border:2px solid #2a1c1d}
+    body.theme-romance.share .grid img{border:4px solid #fff;border-radius:6px;box-shadow:0 6px 18px rgba(122,24,56,.15)}
+    h2{font-family:var(--font-type);font-weight:normal;color:var(--bone);margin-top:34px}</style></head><body class="${theme === 'horror' ? 'grain theme-horror' : 'theme-romance share'}">`;
   let body;
   if (!sid) body = `<div class="logo">${title}</div><p>This photo link isn’t available (it may have been removed, or sharing is switched off).</p>`;
   else {
-    const files = fs.existsSync(sessionDir(sid)) ? fs.readdirSync(sessionDir(sid)) : [];
-    let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(sessionDir(sid), 'session.json'), 'utf8')); } catch (_) {}
+    const dir = sessionDir(sid);
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+    let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')); } catch (_) {}
     const pick = meta.autoSelectedReaction || (Array.isArray(meta.reactions) && meta.selected >= 0 && meta.reactions[meta.selected] ? meta.reactions[meta.selected].file : null);
-    const sfile = files.find(f => /^(couple_\d+_)?strip\.jpg$/.test(f));
-    const singles = [1, 2, 3].map(n => files.find(f => new RegExp(`^(couple_\\d+_)?photo${n}\\.jpg$`).test(f))).concat([pick]).filter(f => f && files.includes(f));
+    const sfile = files.find(f => /^(couple_\d+_)?strip\.(jpg|jpeg|png)$/i.test(f));
+    const isPng = sfile && path.extname(sfile).toLowerCase() === '.png';
+    const dlName = isPng ? 'scarebooth-strip.png' : 'scarebooth-strip.jpg';
+    const dlMime = isPng ? 'image/png' : 'image/jpeg';
+    const singles = [1, 2, 3].map(n => files.find(f => new RegExp(`^(couple_\\d+_)?photo${n}\\.(jpg|jpeg|png)$`, 'i').test(f))).concat([pick]).filter(f => f && files.includes(f));
     // in the language the guests chose at the booth
     const zh = meta.lang === 'zh', both = !meta.lang || meta.lang === 'both';
     const TZ = {
       eyebrow: theme === 'horror' ? '你活下来了' : '从此幸福快乐', alt: '你们的照片条', dl: '下载照片条',
-      howto: '<b>iPhone：</b>长按照片条，选择<b>存储到“照片”</b>。<b>安卓：</b>点“下载”，或长按图片保存。',
-      making: '照片条还在制作中——请稍后刷新。', singles: '单张照片', hold: '长按照片，选择“存储到照片”或“保存图片”。', close: '关闭', wifi: '连接拍照亭的 Wi-Fi 时才能打开此页面。离开前请保存好你们的照片！',
+      howto: '<b>iPhone：</b>点“下载照片条”选择<b>存储图像</b>，或长按照片存储。<b>安卓：</b>点“下载照片条”，或长按图片保存。',
+      making: '照片条还在制作中——请稍后刷新。', singles: '单张照片', hold: '长按照片，选择“存储到照片”或“保存图片”。', close: '关闭',
     };
     const TE = {
       eyebrow: theme === 'horror' ? 'You survived' : 'Happily ever after', alt: 'Your photo strip', dl: 'Download strip',
-      howto: '<b>iPhone:</b> tap and hold the strip, then choose <b>Save to Photos</b>. <b>Android:</b> tap Download, or tap and hold the image.',
-      making: 'Your strip is still being made — refresh in a moment.', singles: 'Single photos', hold: 'Press and hold the picture, then choose Save.', close: 'Close', wifi: 'This page works while you’re connected to the booth’s Wi-Fi. Save your photos before you leave!',
+      howto: '<b>iPhone:</b> tap Download strip → <b>Save Image</b> (or press and hold the strip). <b>Android:</b> tap Download strip, or long-press the image.',
+      making: 'Your strip is still being made — refresh in a moment.', singles: 'Single photos', hold: 'Press and hold the picture, then choose Save.', close: 'Close',
     };
-    const T = zh ? TZ : !both ? TE : Object.fromEntries(Object.keys(TE).map(k => [k, k === 'howto' || k === 'wifi' || k === 'making' || k === 'hold' ? `${TE[k]}<br>${TZ[k]}` : `${TE[k]} · ${TZ[k]}`]));
+    const T = zh ? TZ : !both ? TE : Object.fromEntries(Object.keys(TE).map(k => [k, k === 'howto' || k === 'making' || k === 'hold' ? `${TE[k]}<br>${TZ[k]}` : `${TE[k]} · ${TZ[k]}`]));
+    const scannerZh = (zh || both) ? `<span class="l-zh">使用内置扫码器？请长按上方照片保存，或在 Chrome 浏览器中打开。</span>` : '';
     body = `<div class="eyebrow">${T.eyebrow}</div><div class="logo">${title}</div>` +
       (sfile ? `<img class="strip" src="/d/${token}/${sfile}" alt="${T.alt}">
-      <a class="btn" id="dl" href="/d/${token}/${sfile}?download=1" download>${T.dl}</a>` + saveScript(token, T, sfile) : `<p>${T.making}</p>`) +
+      <a class="btn" id="dl" href="/d/${token}/download" download="${dlName}">${T.dl}</a>
+      <p class="scanner-note">Using an in-app QR scanner? Long-press the photo above to save, or open in Chrome.${scannerZh}</p>
+      <p>${T.howto}</p>` + saveEnhancer(token, T, sfile, dlName, dlMime) : `<p>${T.making}</p>`) +
       (singles.length ? `<h2>${T.singles}</h2><div class="grid">${singles.map(f => `<img src="/d/${token}/${f}" alt="">`).join('')}</div>` : '');
   }
   res.writeHead(sid ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
