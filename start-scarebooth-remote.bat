@@ -4,11 +4,11 @@ title ScareBooth Server [Remote Admin Enabled] (keep this window open)
 cd /d "%~dp0"
 
 rem ---------------------------------------------------------------------------
-rem  ScareBooth 1-Click Launcher (with Remote Admin + Cloudflare Tunnel)
+rem  ScareBooth 1-Click Launcher (with Remote Admin + Built-In Internet Link)
 rem   1. Reads your private PIN from data\admin-pin.txt (never uploaded to Git)
 rem   2. Enables Token-Protected Remote /admin (SCAREBOOTH_ALLOW_REMOTE_ADMIN=1)
-rem   3. Starts a Cloudflare Tunnel for port 8080 (if not already open)
-rem   4. Starts ScareBooth and opens local /admin
+rem   3. Starts the built-in Cloudflare Remote Admin link automatically inside
+rem      ScareBooth (prints the /admin link right in THIS window AND on /admin!)
 rem
 rem  To change your PIN anytime: edit data\admin-pin.txt in Notepad.
 rem ---------------------------------------------------------------------------
@@ -41,6 +41,7 @@ if not exist "%PIN_FILE%" (
 )
 
 set "SCAREBOOTH_ALLOW_REMOTE_ADMIN=1"
+set "SCAREBOOTH_REMOTE_ADMIN_TUNNEL=1"
 
 where node >nul 2>nul
 if errorlevel 1 (
@@ -70,13 +71,15 @@ if errorlevel 11 (
 if errorlevel 10 (
   echo.
   echo   ScareBooth is already running with Remote Admin enabled!
-  call :ensure_tunnel
+  if exist "%~dp0data\remote-admin-url.txt" (
+    echo.
+    echo   Your Remote Admin Link:
+    type "%~dp0data\remote-admin-url.txt"
+  )
   start "" "http://localhost:%PORT%/admin"
   timeout /t 5 >nul
   exit /b 0
 )
-
-call :ensure_tunnel
 
 rem Open local /admin once the server is answering
 start "" /min powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\launch-browsers.ps1" -Port %PORT%
@@ -86,34 +89,4 @@ node "%~dp0server\server.js"
 echo.
 echo   The ScareBooth server has stopped.
 pause
-exit /b 0
-
-:ensure_tunnel
-rem Find cloudflared.exe (tools\cloudflared.exe, Program Files, or PATH)
-set "CF_EXE="
-if exist "%~dp0tools\cloudflared.exe" set "CF_EXE=%~dp0tools\cloudflared.exe"
-if "%CF_EXE%"=="" if exist "%ProgramFiles%\cloudflared\cloudflared.exe" set "CF_EXE=%ProgramFiles%\cloudflared\cloudflared.exe"
-if "%CF_EXE%"=="" if exist "%ProgramFiles(x86)%\cloudflared\cloudflared.exe" set "CF_EXE=%ProgramFiles(x86)%\cloudflared\cloudflared.exe"
-if "%CF_EXE%"=="" (
-  for /f "delims=" %%c in ('where cloudflared 2^>nul') do if not defined CF_EXE set "CF_EXE=%%c"
-)
-
-if "%CF_EXE%"=="" (
-  echo.
-  echo   NOTE: cloudflared.exe was not found in tools\ or PATH.
-  echo         Same-Wi-Fi Remote /admin will work; place cloudflared.exe in tools\ for internet access.
-  exit /b 0
-)
-
-rem Skip opening a duplicate tunnel if one is already forwarding to 127.0.0.1:%PORT%
-powershell -NoProfile -Command "$hit = Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*127.0.0.1:%PORT%*' -or $_.CommandLine -like '*localhost:%PORT%*' }; if ($hit) { exit 0 } else { exit 1 }" >nul 2>nul
-if not errorlevel 1 (
-  echo.
-  echo   [Remote Tunnel] Existing cloudflared tunnel for port %PORT% is already running!
-  exit /b 0
-)
-
-echo.
-echo   [Remote Tunnel] Opening Cloudflare Tunnel window for Remote /admin...
-start "ScareBooth Remote Admin Link (keep open)" cmd /k "echo. & echo   ============================================================================ & echo     SCAREBOOTH REMOTE ADMIN LINK ^(keep this window open^) & echo     Wait ~5 seconds for the https://....trycloudflare.com box below, & echo     then open that URL with /admin at the end on your phone: & echo. & echo       https://xxxx-xxxx-xxxx.trycloudflare.com/admin & echo   ============================================================================ & echo. & ""%CF_EXE%"" tunnel --url http://127.0.0.1:%PORT%"
 exit /b 0

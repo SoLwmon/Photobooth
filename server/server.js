@@ -33,6 +33,8 @@ const PORT = parseInt(process.env.PORT || '8080', 10);
 const ALLOW_REMOTE_ADMIN = process.env.SCAREBOOTH_ALLOW_REMOTE_ADMIN === '1';
 const ADMIN_TOKEN = String(process.env.SCAREBOOTH_ADMIN_TOKEN || process.env.SCAREBOOTH_ADMIN_PIN || '').trim();
 const REMOTE_ADMIN_ENABLED = ALLOW_REMOTE_ADMIN && ADMIN_TOKEN.length > 0;
+const REMOTE_ADMIN_TUNNEL_ENABLED = REMOTE_ADMIN_ENABLED && ['1', 'true', 'yes', 'on'].includes(String(process.env.SCAREBOOTH_REMOTE_ADMIN_TUNNEL || '').trim().toLowerCase());
+const adminTunnel = { status: REMOTE_ADMIN_TUNNEL_ENABLED ? 'starting' : 'off', url: null, message: '', proc: null, restarts: 0, timer: null };
 
 for (const d of [DATA_DIR, SESSIONS_DIR, SCARES_DIR, SOUNDS_DIR]) fs.mkdirSync(d, { recursive: true });
 
@@ -556,7 +558,7 @@ function effectiveMicHealth() {
 function statusPayload() {
   const counts = { display: 0, controller: 0, admin: 0 };
   for (const c of clients.values()) counts[c.role] = (counts[c.role] || 0) + 1;
-  return { clients: counts, displayOnline: displayOnline(), camera: cameraStatus, micHealth: effectiveMicHealth(), lastMicHealth, remoteAdminEnabled: REMOTE_ADMIN_ENABLED, cloudUpload: cloudStatusPayload(), urls: lanUrls(), tunnel: tunnelInfo(), lights: lights.info(), wiz: wiz.info(), shareHost: shareHost(), prints: printCounter.total || 0, nextCouple: coupleCounter.next || 1, currentCouple: coupleNumOf(state.sessionId) || state.queueNo || null, phase: state.phase, sessionId: state.sessionId, lastScarePerf };
+  return { clients: counts, displayOnline: displayOnline(), camera: cameraStatus, micHealth: effectiveMicHealth(), lastMicHealth, remoteAdminEnabled: REMOTE_ADMIN_ENABLED, remoteAdminTunnel: { status: adminTunnel.status, url: adminTunnel.url ? adminTunnel.url + '/admin' : null, message: adminTunnel.message }, cloudUpload: cloudStatusPayload(), urls: lanUrls(), tunnel: tunnelInfo(), lights: lights.info(), wiz: wiz.info(), shareHost: shareHost(), prints: printCounter.total || 0, nextCouple: coupleCounter.next || 1, currentCouple: coupleNumOf(state.sessionId) || state.queueNo || null, phase: state.phase, sessionId: state.sessionId, lastScarePerf };
 }
 function broadcastStatus() { broadcast('status', statusPayload(), ['admin']); }
 // A fingerprint of the web pages' code: open pages reload themselves when the program is updated.
@@ -2487,6 +2489,63 @@ setInterval(() => { // react to console changes
   if (k !== lastShareKey) { lastShareKey = k; tunnel.restarts = 0; startTunnel(); }
 }, 1000);
 
+// ---- Optional built-in Cloudflare tunnel for Remote /admin (SCAREBOOTH_REMOTE_ADMIN_TUNNEL=1) ----
+function stopAdminTunnel() {
+  clearTimeout(adminTunnel.timer);
+  if (adminTunnel.proc) { const pr = adminTunnel.proc; adminTunnel.proc = null; try { pr.kill(); } catch (_) {} }
+}
+function startAdminTunnel() {
+  stopAdminTunnel();
+  if (!REMOTE_ADMIN_TUNNEL_ENABLED) return;
+  const bin = findCloudflared();
+  if (!bin) {
+    adminTunnel.status = 'missing';
+    adminTunnel.url = null;
+    adminTunnel.message = 'cloudflared.exe not found in tools\\ or PATH';
+    broadcastStatus();
+    return;
+  }
+  adminTunnel.status = 'starting';
+  adminTunnel.url = null;
+  adminTunnel.message = 'Creating Remote Admin internet link…';
+  broadcastStatus();
+  let proc;
+  try { proc = spawn(bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true }); }
+  catch (e) { adminTunnel.status = 'offline'; adminTunnel.message = e.message; broadcastStatus(); return; }
+  adminTunnel.proc = proc;
+  const onData = (buf) => {
+    for (const line of String(buf).split(/\r?\n/)) {
+      const m = line.match(/https:\/\/[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudflare\.com/i);
+      if (m && adminTunnel.url !== m[0]) {
+        adminTunnel.url = m[0];
+        adminTunnel.status = 'online';
+        adminTunnel.message = '';
+        adminTunnel.restarts = 0;
+        const fullUrl = `${m[0]}/admin`;
+        try { fs.writeFileSync(path.join(DATA_DIR, 'remote-admin-url.txt'), fullUrl + '\r\n', 'utf8'); } catch (_) {}
+        console.log('\n  ╔══════════════════════════════════════════════════════════════════════╗');
+        console.log('  ║  REMOTE ADMIN LINK (copy & paste on your phone + enter your PIN):   ║');
+        console.log(`  ║  ${fullUrl.padEnd(68, ' ')}║`);
+        console.log('  ╚══════════════════════════════════════════════════════════════════════╝\n');
+        log('Remote Admin internet link ready:', fullUrl);
+        broadcastStatus();
+      }
+    }
+  };
+  proc.stdout.on('data', onData); proc.stderr.on('data', onData);
+  proc.on('exit', () => {
+    if (adminTunnel.proc !== proc) return;
+    adminTunnel.proc = null;
+    adminTunnel.status = 'offline';
+    adminTunnel.url = null;
+    adminTunnel.message = 'Reconnecting Remote Admin link…';
+    broadcastStatus();
+    const delay = Math.min(60000, 5000 * Math.pow(2, adminTunnel.restarts++));
+    adminTunnel.timer = setTimeout(startAdminTunnel, delay);
+  });
+}
+if (REMOTE_ADMIN_TUNNEL_ENABLED) startAdminTunnel();
+
 // ===========================================================================
 // Post-Session Google Drive Upload Queue (Sequential, Session-Aware, LIFO)
 // ===========================================================================
@@ -2991,7 +3050,7 @@ async function scanCloudBacklogOnStartup() {
 }
 setTimeout(scanCloudBacklogOnStartup, 900);
 
-function shutdown() { log('Shutting down'); clearTimeout(cloudState.pumpTimer); stopTunnel(); try { lights.disconnect(); } catch (_) {} try { wiz.close(); } catch (_) {} try { saveSettings(); } catch (_) {} process.exit(0); }
-process.on('exit', () => { try { tunnel.proc && tunnel.proc.kill(); } catch (_) {} });
+function shutdown() { log('Shutting down'); clearTimeout(cloudState.pumpTimer); stopTunnel(); stopAdminTunnel(); try { lights.disconnect(); } catch (_) {} try { wiz.close(); } catch (_) {} try { saveSettings(); } catch (_) {} process.exit(0); }
+process.on('exit', () => { try { tunnel.proc && tunnel.proc.kill(); } catch (_) {} try { adminTunnel.proc && adminTunnel.proc.kill(); } catch (_) {} });
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

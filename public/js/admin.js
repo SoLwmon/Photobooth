@@ -412,6 +412,36 @@
       : '<span style="color:#ff9a9a">Display window not open.</span> <span class="muted small">Click “Open display window”, or run start-scarebooth.bat.</span>';
     $('#stScareDisplay').textContent = cam.scareMessage ? 'Display: ' + cam.scareMessage : '';
     $('#stUrls').innerHTML = s.urls.length ? s.urls.map(u => `<a href="${esc(u.url)}" target="_blank">${esc(u.url)}</a>`).join('') : '<span class="muted">No network found — connect this PC to Wi-Fi.</span>';
+    if ($('#stRemoteAdminWrap')) {
+      const rt = s.remoteAdminTunnel || {};
+      const showRemoteBox = !!(s.remoteAdminEnabled && (rt.status === 'online' || rt.status === 'starting' || rt.url || s.urls.length));
+      $('#stRemoteAdminWrap').hidden = !showRemoteBox;
+      if (showRemoteBox && $('#stRemoteAdmin')) {
+        if (rt.url) {
+          $('#stRemoteAdmin').innerHTML =
+            `<a href="${esc(rt.url)}" target="_blank" style="word-break:break-all;font-size:15px">${esc(rt.url)}</a>` +
+            `<div class="inline" style="margin-top:6px;gap:8px;flex-wrap:wrap">` +
+            `<button type="button" class="btn small ghost" id="copyRemoteAdminBtn" data-url="${esc(rt.url)}" style="min-height:32px;padding:4px 12px;font-size:13px">📋 Copy Remote Admin Link</button>` +
+            `</div>`;
+          const cpBtn = $('#copyRemoteAdminBtn');
+          if (cpBtn) cpBtn.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(rt.url);
+              toast('Copied Remote Admin link: ' + rt.url, true);
+              cpBtn.textContent = '✓ Copied!';
+              setTimeout(() => { cpBtn.textContent = '📋 Copy Remote Admin Link'; }, 2000);
+            } catch (_) {
+              prompt('Copy this Remote Admin link:', rt.url);
+            }
+          };
+        } else if (rt.status === 'starting') {
+          $('#stRemoteAdmin').innerHTML = '<span class="muted small">Creating Cloudflare Remote Admin link… (~5 seconds)</span>';
+        } else if (s.urls.length) {
+          const lanAdmin = s.urls[0].url.replace(/\/controller$/, '/admin');
+          $('#stRemoteAdmin').innerHTML = `<a href="${esc(lanAdmin)}" target="_blank" style="font-size:16px">${esc(lanAdmin)}</a><div class="muted small">Same Wi-Fi only</div>`;
+        }
+      }
+    }
     renderCamSelect();
     // QR host choices
     const hs = $('#shareHost');
