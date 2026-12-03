@@ -1752,6 +1752,34 @@ function serveShare(req, res, url, p) {
 }
 
 function htmlEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+/**
+ * The Download strip button. A plain download link does nothing in WeChat / Instagram / other in-app browsers
+ * and on iPhones (the file goes to the Files app at best), and Android Chrome blocks downloads over http://.
+ * So: on HTTPS, open the phone's share sheet with the picture (Save Image); in in-app browsers and on iPhone/iPad,
+ * show the strip full screen so it can be pressed and held to save; elsewhere keep the normal download.
+ */
+function saveScript(token, T, file) {
+  const src = `/d/${token}/${file}`;
+  return `<div id="viewer" role="dialog"><img src="${src}" alt=""><p>${T.hold}</p><button type="button" id="vclose">${T.close}</button></div>
+<script>(function(){
+  var btn=document.getElementById('dl'),viewer=document.getElementById('viewer'),file=null,ua=navigator.userAgent;
+  var inApp=/MicroMessenger|WeChat|Instagram|FBAN|FBAV|FB_IAB|Line\\/|WhatsApp|TikTok|musical_ly|Snapchat|Twitter|XiaoHongShu|Weibo|QQ\\//i.test(ua);
+  var ios=/iPhone|iPad|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  // fetch the strip ahead of time: the share sheet must open straight from the tap
+  if(window.isSecureContext&&navigator.canShare&&window.File&&!inApp){
+    fetch('${src}').then(function(r){return r.blob();}).then(function(b){
+      var f=new File([b],'photo-strip.jpg',{type:'image/jpeg'});
+      if(navigator.canShare({files:[f]}))file=f;
+    }).catch(function(){});
+  }
+  function show(){viewer.classList.add('on');}
+  document.getElementById('vclose').onclick=function(){viewer.classList.remove('on');};
+  btn.addEventListener('click',function(e){
+    if(file){e.preventDefault();navigator.share({files:[file]}).catch(function(err){if(err&&err.name!=='AbortError')show();});return;}
+    if(inApp||ios){e.preventDefault();show();}
+  });
+})();</script>`;
+}
 function sharePage(res, sid, token) {
   const theme = settings.theme.name, title = htmlEsc(settings.strip.title || 'ScareBooth');
   const head = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — your photos</title><link rel="icon" href="/assets/favicon.svg"><link rel="stylesheet" href="/css/theme.css"><link rel="stylesheet" href="/css/romance.css"><style>
@@ -1760,7 +1788,7 @@ function sharePage(res, sid, token) {
     .logo{font-size:clamp(34px,11vw,56px);margin:6px 0 4px}.strip{width:min(78vw,340px);margin:18px auto;display:block;box-shadow:0 20px 50px #000,0 0 40px rgba(179,18,27,.35)}
     .btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;width:min(90vw,420px)}
     p{color:var(--ash);font-size:16px;line-height:1.5;max-width:520px;margin:14px auto}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:520px;margin:18px auto}
-    .grid a img{width:100%;display:block;border:2px solid #2a1c1d}h2{font-family:var(--font-type);font-weight:normal;color:var(--bone);margin-top:34px}</style></head><body class="${theme === 'horror' ? 'grain theme-horror' : 'theme-romance share'}">`;
+    #viewer{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.92);display:none;flex-direction:column;align-items:center;justify-content:center;padding:16px}#viewer.on{display:flex}#viewer img{max-width:92vw;max-height:78vh;-webkit-touch-callout:default;user-select:auto}#viewer p{color:#fff;margin:14px auto 8px}#viewer button{background:none;border:1px solid #fff8;color:#fff;border-radius:999px;padding:8px 22px;font-size:16px}.grid img{width:100%;display:block;border:2px solid #2a1c1d}h2{font-family:var(--font-type);font-weight:normal;color:var(--bone);margin-top:34px}</style></head><body class="${theme === 'horror' ? 'grain theme-horror' : 'theme-romance share'}">`;
   let body;
   if (!sid) body = `<div class="logo">${title}</div><p>This photo link isn’t available (it may have been removed, or sharing is switched off).</p>`;
   else {
@@ -1774,19 +1802,18 @@ function sharePage(res, sid, token) {
     const TZ = {
       eyebrow: theme === 'horror' ? '你活下来了' : '从此幸福快乐', alt: '你们的照片条', dl: '下载照片条',
       howto: '<b>iPhone：</b>长按照片条，选择<b>存储到“照片”</b>。<b>安卓：</b>点“下载”，或长按图片保存。',
-      making: '照片条还在制作中——请稍后刷新。', singles: '单张照片', wifi: '连接拍照亭的 Wi-Fi 时才能打开此页面。离开前请保存好你们的照片！',
+      making: '照片条还在制作中——请稍后刷新。', singles: '单张照片', hold: '长按照片，选择“存储到照片”或“保存图片”。', close: '关闭', wifi: '连接拍照亭的 Wi-Fi 时才能打开此页面。离开前请保存好你们的照片！',
     };
     const TE = {
       eyebrow: theme === 'horror' ? 'You survived' : 'Happily ever after', alt: 'Your photo strip', dl: 'Download strip',
       howto: '<b>iPhone:</b> tap and hold the strip, then choose <b>Save to Photos</b>. <b>Android:</b> tap Download, or tap and hold the image.',
-      making: 'Your strip is still being made — refresh in a moment.', singles: 'Single photos', wifi: 'This page works while you’re connected to the booth’s Wi-Fi. Save your photos before you leave!',
+      making: 'Your strip is still being made — refresh in a moment.', singles: 'Single photos', hold: 'Press and hold the picture, then choose Save.', close: 'Close', wifi: 'This page works while you’re connected to the booth’s Wi-Fi. Save your photos before you leave!',
     };
-    const T = zh ? TZ : !both ? TE : Object.fromEntries(Object.keys(TE).map(k => [k, k === 'howto' || k === 'wifi' || k === 'making' ? `${TE[k]}<br>${TZ[k]}` : `${TE[k]} · ${TZ[k]}`]));
+    const T = zh ? TZ : !both ? TE : Object.fromEntries(Object.keys(TE).map(k => [k, k === 'howto' || k === 'wifi' || k === 'making' || k === 'hold' ? `${TE[k]}<br>${TZ[k]}` : `${TE[k]} · ${TZ[k]}`]));
     body = `<div class="eyebrow">${T.eyebrow}</div><div class="logo">${title}</div>` +
       (sfile ? `<img class="strip" src="/d/${token}/${sfile}" alt="${T.alt}">
-      <a class="btn" href="/d/${token}/${sfile}?download=1" download>${T.dl}</a>
-      <p>${T.howto}</p>` : `<p>${T.making}</p>`) +
-      (singles.length ? `<h2>${T.singles}</h2><div class="grid">${singles.map(f => `<a href="/d/${token}/${f}?download=1" download><img src="/d/${token}/${f}" alt=""></a>`).join('')}</div>` : '');
+      <a class="btn" id="dl" href="/d/${token}/${sfile}?download=1" download>${T.dl}</a>` + saveScript(token, T, sfile) : `<p>${T.making}</p>`) +
+      (singles.length ? `<h2>${T.singles}</h2><div class="grid">${singles.map(f => `<img src="/d/${token}/${f}" alt="">`).join('')}</div>` : '');
   }
   res.writeHead(sid ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(head + body + '</body></html>');
