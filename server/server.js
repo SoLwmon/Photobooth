@@ -31,6 +31,8 @@ const SOUNDS_DIR = path.join(DATA_DIR, 'sounds');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const ALLOW_REMOTE_ADMIN = process.env.SCAREBOOTH_ALLOW_REMOTE_ADMIN === '1';
+const ADMIN_TOKEN = String(process.env.SCAREBOOTH_ADMIN_TOKEN || process.env.SCAREBOOTH_ADMIN_PIN || '').trim();
+const REMOTE_ADMIN_ENABLED = ALLOW_REMOTE_ADMIN && ADMIN_TOKEN.length > 0;
 
 for (const d of [DATA_DIR, SESSIONS_DIR, SCARES_DIR, SOUNDS_DIR]) fs.mkdirSync(d, { recursive: true });
 
@@ -554,7 +556,7 @@ function effectiveMicHealth() {
 function statusPayload() {
   const counts = { display: 0, controller: 0, admin: 0 };
   for (const c of clients.values()) counts[c.role] = (counts[c.role] || 0) + 1;
-  return { clients: counts, displayOnline: displayOnline(), camera: cameraStatus, micHealth: effectiveMicHealth(), lastMicHealth, urls: lanUrls(), tunnel: tunnelInfo(), lights: lights.info(), wiz: wiz.info(), shareHost: shareHost(), prints: printCounter.total || 0, nextCouple: coupleCounter.next || 1, currentCouple: coupleNumOf(state.sessionId) || state.queueNo || null, phase: state.phase, sessionId: state.sessionId, lastScarePerf };
+  return { clients: counts, displayOnline: displayOnline(), camera: cameraStatus, micHealth: effectiveMicHealth(), lastMicHealth, remoteAdminEnabled: REMOTE_ADMIN_ENABLED, cloudUpload: cloudStatusPayload(), urls: lanUrls(), tunnel: tunnelInfo(), lights: lights.info(), wiz: wiz.info(), shareHost: shareHost(), prints: printCounter.total || 0, nextCouple: coupleCounter.next || 1, currentCouple: coupleNumOf(state.sessionId) || state.queueNo || null, phase: state.phase, sessionId: state.sessionId, lastScarePerf };
 }
 function broadcastStatus() { broadcast('status', statusPayload(), ['admin']); }
 // A fingerprint of the web pages' code: open pages reload themselves when the program is updated.
@@ -675,6 +677,44 @@ function rewindCoupleFor(sid) {
 }
 let cmdCounter = 0;
 const videoSeq = new Map();
+const videoLastAt = new Map();
+const GDRIVE_CFG = {
+  clientId: String(process.env.GDRIVE_CLIENT_ID || '').trim(),
+  clientSecret: String(process.env.GDRIVE_CLIENT_SECRET || '').trim(),
+  refreshToken: String(process.env.GDRIVE_REFRESH_TOKEN || '').trim(),
+  folderId: String(process.env.GDRIVE_FOLDER_ID || '').trim(),
+  dateSubfolder: process.env.GDRIVE_DATE_SUBFOLDER !== '0',
+  rcloneRemote: String(process.env.GDRIVE_RCLONE_REMOTE || '').trim(),
+  rcloneBin: String(process.env.GDRIVE_RCLONE_BIN || '').trim(),
+  mockDir: String(process.env.GDRIVE_MOCK_DIR || '').trim(),
+  mockDelayMs: Math.max(0, parseInt(process.env.GDRIVE_MOCK_DELAY_MS || '0', 10) || 0),
+  mockFailOnce: process.env.GDRIVE_MOCK_FAIL_ONCE === '1',
+  backlogLimit: Math.max(1, Math.min(500, parseInt(process.env.GDRIVE_BACKLOG_LIMIT || '50', 10) || 50)),
+};
+const GDRIVE_MODE = GDRIVE_CFG.mockDir
+  ? 'mock'
+  : (GDRIVE_CFG.clientId && GDRIVE_CFG.clientSecret && GDRIVE_CFG.refreshToken)
+    ? 'oauth'
+    : GDRIVE_CFG.rcloneRemote
+      ? 'rclone'
+      : 'disabled';
+const cloudState = {
+  configured: GDRIVE_MODE !== 'disabled',
+  mode: GDRIVE_MODE,
+  operatorPaused: false,
+  busy: false,
+  orderSeq: 0,
+  sessions: new Map(), // sid -> { sid, coupleNo, orderKey, stripFile, videoFile, stripDone, videoDone, status, error }
+  uploadedBaseCount: 0,
+  activeItem: null,
+  lastError: '',
+  folderUrl: GDRIVE_CFG.folderId ? `https://drive.google.com/drive/folders/${GDRIVE_CFG.folderId}` : null,
+  oauthToken: null,
+  oauthExpMs: 0,
+  dateFolders: new Map(),
+  mockFailedOnce: false,
+  pumpTimer: null,
+};
 const lights = new Lights({ log, scriptsDir: path.join(ROOT, 'scripts') });
 let lightsBroadcastTimer = null;
 lights.on('change', () => { if (!lightsBroadcastTimer) lightsBroadcastTimer = setTimeout(() => { lightsBroadcastTimer = null; broadcastStatus(); }, 120); });
@@ -713,6 +753,7 @@ function setState(patch) {
   broadcast('state', publicState());
   broadcastStatus();
   armTimers();
+  onCloudSessionTransition();
 }
 function sessionDir(id) { return path.join(SESSIONS_DIR, id); }
 function sessionUrl(id, file) { return `/sessions/${encodeURIComponent(id)}/${file}`; }
@@ -733,6 +774,13 @@ function syncMetaJson(dir, meta) {
       micStatusReason: meta.micStatusReason || null,
       micPeakRms: Number(meta.micPeakRms) || 0,
       micDeviceLabel: meta.micDeviceLabel || '',
+      cloudUploadStatus: meta.cloudUploadStatus || null,
+      cloudUploadedAt: meta.cloudUploadedAt || null,
+      cloudFileIds: meta.cloudFileIds || null,
+      cloudViewLinks: meta.cloudViewLinks || null,
+      cloudFolderUrl: meta.cloudFolderUrl || null,
+      cloudUploadedFiles: meta.cloudUploadedFiles || null,
+      cloudUploadError: meta.cloudUploadError || null,
       updatedAt: meta.updatedAt || new Date().toISOString(),
     };
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(summary, null, 2));
@@ -797,11 +845,27 @@ function armTimers() {
 }
 
 function resetToIdle(message = '') {
+  const endingSid = state.sessionId;
   watchdog = clearTimer(watchdog);
   nextShotTimer = clearTimer(nextShotTimer);
   if (state.pendingCmd) sendToDisplay({ cmd: 'abort', cmdId: state.pendingCmd.cmdId });
-  if (state.sessionId) writeSessionMeta({ endedAt: new Date().toISOString(), completed: !!state.stripUrl });
+  if (endingSid) writeSessionMeta({ endedAt: new Date().toISOString(), completed: !!state.stripUrl });
   setState({ phase: 'idle', sessionId: null, queueNo: null, shot: 0, question: 0, prompt: '', promptZh: '', message, reactions: [], previewIndex: -1, selected: -1, stripUrl: null, photos: [], shareToken: null, printStatus: 'off', printCopies: 0, printAuto: false, pendingCmd: null });
+  if (endingSid) {
+    setTimeout(() => {
+      let cleaned = false;
+      for (const ext of ['mp4', 'webm']) {
+        const k = endingSid + '.' + ext;
+        if (videoSeq.has(k) && Date.now() - (videoLastAt.get(k) || 0) > 3000) {
+          videoSeq.delete(k);
+          videoLastAt.delete(k);
+          cleaned = true;
+        }
+      }
+      if (cleaned) enqueueCloudSession(endingSid, { bumpNewest: true });
+      else pumpCloudQueue();
+    }, 3500);
+  }
 }
 
 function issueCommand(cmd, timeoutMs, onTimeout) {
@@ -1206,12 +1270,14 @@ function handleDisplayReport(body) {
     return { ok: true };
   }
   if (r.type === 'stripDone') {
-    const stripUrl = sessionUrl(state.sessionId, stripFileOf(state.sessionId));
+    const finSid = state.sessionId;
+    const stripUrl = sessionUrl(finSid, stripFileOf(finSid));
     const photos = state.photos.slice(); photos[3] = state.reactions[state.selected].url;
     const ask = settings.print.enabled && settings.print.askGuests;
     setState({ phase: 'done', stripUrl, photos, message: '', printStatus: ask ? 'ask' : 'off', printCopies: 0, printAuto: false });
     writeSessionMeta({ completedAt: new Date().toISOString() });
-    log('Strip complete for', state.sessionId);
+    log('Strip complete for', finSid);
+    enqueueCloudSession(finSid, { bumpNewest: true });
     // No question: every session gets one print (one 4R sheet = 2 strips with the DNP 2-inch cut).
     if (settings.print.enabled && !settings.print.askGuests) startPrint(1, false);
     return { ok: true };
@@ -1250,11 +1316,107 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
 };
 
-function isLocal(req) {
+function isDirectSocketLocal(req) {
   const a = req.socket.remoteAddress || '';
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
-function adminAllowed(req) { return ALLOW_REMOTE_ADMIN || isLocal(req); }
+function hasProxyHeaders(req) {
+  return !!(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.headers['x-real-ip']);
+}
+function isLocal(req) {
+  return isDirectSocketLocal(req) && !hasProxyHeaders(req);
+}
+function clientIp(req) {
+  if (isDirectSocketLocal(req) && hasProxyHeaders(req)) {
+    const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+    if (cf) return cf.slice(0, 80);
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (xff) return xff.slice(0, 80);
+    const xri = String(req.headers['x-real-ip'] || '').trim();
+    if (xri) return xri.slice(0, 80);
+  }
+  return String(req.socket.remoteAddress || 'unknown').slice(0, 80);
+}
+
+// ---- Remote Admin Token / PIN Authentication & Rate Limiting ---------------
+const ADMIN_COOKIE_NAME = 'sb_admin_sess';
+const ADMIN_COOKIE_SECRET = crypto.randomBytes(32);
+const ADMIN_SESSION_TTL_MS = 12 * 3600 * 1000; // 12 hours
+const LOGIN_WINDOW_MS = 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+const loginAttempts = new Map(); // ip -> number[] timestamps
+
+function sha256Buf(s) {
+  return crypto.createHash('sha256').update(String(s), 'utf8').digest();
+}
+function safeTokenEqual(candidate, expected) {
+  if (!candidate || !expected) return false;
+  try { return crypto.timingSafeEqual(sha256Buf(candidate), sha256Buf(expected)); } catch (_) { return false; }
+}
+function signAdminSession(expMs) {
+  return crypto.createHmac('sha256', ADMIN_COOKIE_SECRET)
+    .update(`${expMs}:${sha256Buf(ADMIN_TOKEN).toString('hex')}`)
+    .digest('hex');
+}
+function parseCookies(req) {
+  const out = {};
+  const raw = String(req.headers.cookie || '');
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const k = part.slice(0, idx).trim();
+      try { out[k] = decodeURIComponent(part.slice(idx + 1).trim()); } catch (_) { out[k] = part.slice(idx + 1).trim(); }
+    }
+  }
+  return out;
+}
+function hasValidAdminToken(req) {
+  if (!REMOTE_ADMIN_ENABLED) return false;
+  try {
+    const auth = String(req.headers.authorization || '');
+    if (/^Bearer\s+/i.test(auth)) {
+      const bearer = auth.replace(/^Bearer\s+/i, '').trim();
+      if (safeTokenEqual(bearer, ADMIN_TOKEN)) return true;
+    }
+    const rawCookie = parseCookies(req)[ADMIN_COOKIE_NAME] || '';
+    const dot = rawCookie.indexOf('.');
+    if (dot > 0) {
+      const expMs = Number(rawCookie.slice(0, dot));
+      const sigHex = rawCookie.slice(dot + 1);
+      if (Number.isFinite(expMs) && expMs > Date.now() && /^[0-9a-f]{64}$/.test(sigHex)) {
+        const expectedBuf = Buffer.from(signAdminSession(expMs), 'hex');
+        const actualBuf = Buffer.from(sigHex, 'hex');
+        if (expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf)) return true;
+      }
+    }
+  } catch (_) {}
+  return false;
+}
+function checkLoginRateLimit(ip) {
+  const now = Date.now();
+  if (loginAttempts.size > 500) {
+    for (const [k, arr] of loginAttempts) {
+      const kept = arr.filter(t => now - t < LOGIN_WINDOW_MS);
+      if (kept.length) loginAttempts.set(k, kept); else loginAttempts.delete(k);
+    }
+  }
+  const recent = (loginAttempts.get(ip) || []).filter(t => now - t < LOGIN_WINDOW_MS);
+  if (recent.length >= LOGIN_MAX_ATTEMPTS) {
+    const retryAfterSec = Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (now - recent[0])) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+  return { allowed: true, recent };
+}
+function recordLoginFailure(ip) {
+  const now = Date.now();
+  const recent = (loginAttempts.get(ip) || []).filter(t => now - t < LOGIN_WINDOW_MS);
+  recent.push(now);
+  loginAttempts.set(ip, recent);
+}
+function adminAllowed(req) {
+  return isLocal(req) || (REMOTE_ADMIN_ENABLED && hasValidAdminToken(req));
+}
 
 function json(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -1311,8 +1473,62 @@ async function serveFile(req, res, filePath, opts = {}) {
 }
 function notFound(res) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); }
 function forbidden(res) {
-  res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end('<body style="background:#0b0606;color:#eee;font-family:sans-serif;padding:40px"><h1>Operator pages are only available on the booth PC.</h1><p>Open this page on the PC at <b>http://localhost:' + PORT + '/admin</b>, or start the server with SCAREBOOTH_ALLOW_REMOTE_ADMIN=1.</p></body>');
+  res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  const msg = ALLOW_REMOTE_ADMIN && !ADMIN_TOKEN
+    ? 'Remote admin was enabled (<code>SCAREBOOTH_ALLOW_REMOTE_ADMIN=1</code>), but <code>SCAREBOOTH_ADMIN_TOKEN</code> (or <code>SCAREBOOTH_ADMIN_PIN</code>) is not set. Refusing remote connections for safety.'
+    : 'Open this page on the PC at <b>http://localhost:' + PORT + '/admin</b>, or start the server with <code>SCAREBOOTH_ALLOW_REMOTE_ADMIN=1</code> and <code>SCAREBOOTH_ADMIN_TOKEN</code> set.';
+  res.end('<body style="background:#0b0606;color:#eee;font-family:sans-serif;padding:40px"><h1>Operator pages are restricted.</h1><p>' + msg + '</p></body>');
+}
+function denyAdminApi(req, res) {
+  if (REMOTE_ADMIN_ENABLED) {
+    return json(res, 401, { ok: false, authRequired: true, error: 'Admin authentication required. Please sign in at /admin.' });
+  }
+  const reason = ALLOW_REMOTE_ADMIN && !ADMIN_TOKEN
+    ? 'Remote admin refused: SCAREBOOTH_ADMIN_TOKEN (or SCAREBOOTH_ADMIN_PIN) is not configured.'
+    : 'Operator API is only available on the booth PC.';
+  return json(res, 403, { ok: false, error: reason });
+}
+function adminLoginPage(res, targetPath = '/admin') {
+  const romance = settings && settings.theme && settings.theme.name === 'romance';
+  const title = htmlEsc((settings && settings.strip && settings.strip.title) || 'ScareBooth');
+  const nextSafe = targetPath === '/gallery' ? '/gallery' : '/admin';
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${title} — Staff Sign In</title><link rel="icon" href="/assets/favicon.svg">
+  <style>
+    *{box-sizing:border-box}html,body{margin:0;min-height:100%;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+    body{display:grid;place-items:center;padding:24px;background:${romance ? 'linear-gradient(180deg,#ffe9f0,#f8c8d8)' : 'radial-gradient(ellipse at 50% 0%,#2a0a0e,#070405 65%)'};color:${romance ? '#4a152b' : '#efe7da'}}
+    .card{width:min(92vw,400px);padding:28px 24px;border-radius:16px;background:${romance ? 'rgba(255,255,255,.94)' : 'rgba(18,9,10,.95)'};border:1px solid ${romance ? 'rgba(214,58,110,.3)' : 'rgba(224,36,47,.4)'};box-shadow:0 24px 60px rgba(0,0,0,.35);text-align:center}
+    h1{margin:0 0 6px;font-size:24px;color:${romance ? '#b51d4e' : '#ff6b75'}}
+    p{margin:0 0 18px;font-size:14px;opacity:.82;line-height:1.45}
+    input{width:100%;padding:14px 16px;font-size:18px;border-radius:10px;border:1px solid ${romance ? 'rgba(214,58,110,.38)' : '#3a2a2b'};background:${romance ? '#fff' : '#070405'};color:inherit;text-align:center;letter-spacing:.08em}
+    input:focus{outline:none;border-color:${romance ? '#d63a6e' : '#e0242f'}}
+    button{width:100%;margin-top:14px;padding:14px 20px;font-size:17px;font-weight:700;border-radius:10px;border:none;cursor:pointer;background:${romance ? 'linear-gradient(180deg,#ef6f98,#d63a6e)' : 'linear-gradient(180deg,#b3121b,#6e0910)'};color:#fff}
+    button:disabled{opacity:.55;cursor:default}
+    .err{margin-top:12px;font-size:14px;color:${romance ? '#c2185b' : '#ff8a93'};min-height:1.3em}
+  </style></head><body>
+  <form class="card" id="loginForm" method="POST" action="/api/admin/login">
+    <h1>🔒 Staff Console</h1>
+    <p>${title}<br>Enter the operator PIN or token to continue.</p>
+    <input type="password" id="pinInput" name="token" placeholder="PIN / Token" autocomplete="current-password" autofocus required>
+    <input type="hidden" name="next" value="${nextSafe}">
+    <button type="submit" id="subBtn">Unlock Console</button>
+    <div class="err" id="errBox" role="alert"></div>
+  </form>
+  <script>(function(){
+    var f=document.getElementById('loginForm'),inp=document.getElementById('pinInput'),btn=document.getElementById('subBtn'),err=document.getElementById('errBox');
+    f.addEventListener('submit',function(e){
+      e.preventDefault();err.textContent='';btn.disabled=true;
+      fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:inp.value})})
+        .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
+        .then(function(x){
+          if(x.ok&&x.d&&x.d.ok){window.location.href='${nextSafe}';return;}
+          err.textContent=(x.d&&x.d.error)||'Sign-in failed.';btn.disabled=false;inp.select();
+        })
+        .catch(function(){err.textContent='Network error — check connection to booth.';btn.disabled=false;});
+    });
+  })();</script></body></html>`;
+  res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(html);
 }
 function safeJoin(base, rel) {
   const p = path.resolve(base, '.' + path.sep + rel);
@@ -1331,6 +1547,36 @@ function lanUrls() {
   return out.sort((x, y) => x.rank - y.rank);
 }
 
+// ---- Staff Quick Recovery helpers & cooldowns -----------------------------
+const recoveryCooldowns = { reprint: 0, reset: 0, test: 0 };
+function checkRecoveryCooldown(key, ms) {
+  const elapsed = Date.now() - (recoveryCooldowns[key] || 0);
+  if (elapsed < ms) return Math.max(1, Math.ceil((ms - elapsed) / 1000));
+  return 0;
+}
+async function findLatestCompletedSession() {
+  const candidates = [];
+  if (state.sessionId) candidates.push(state.sessionId);
+  if (coupleCounter.lastSid && !candidates.includes(coupleCounter.lastSid)) candidates.push(coupleCounter.lastSid);
+  for (const id of candidates) {
+    if (/^[\w-]+$/.test(id) && fs.existsSync(sessionDir(id))) {
+      const sf = stripFileOf(id);
+      if (fs.existsSync(path.join(sessionDir(id), sf))) return { id, stripFile: sf };
+    }
+  }
+  try {
+    const rawIds = (await fsp.readdir(SESSIONS_DIR)).filter(f => /^[\w-]+$/.test(f));
+    const withTime = await Promise.all(rawIds.map(async id => {
+      try { const st = await fsp.stat(sessionDir(id)); return st.isDirectory() ? { id, t: st.mtimeMs } : null; } catch (_) { return null; }
+    }));
+    for (const item of withTime.filter(Boolean).sort((a, b) => b.t - a.t)) {
+      const sf = stripFileOf(item.id);
+      if (fs.existsSync(path.join(sessionDir(item.id), sf))) return { id: item.id, stripFile: sf };
+    }
+  } catch (_) {}
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
@@ -1342,14 +1588,17 @@ async function route(req, res) {
   const p = decodeURIComponent(url.pathname);
 
   if (req.method === 'GET' && PAGES[p]) {
-    if (ADMIN_PAGES.has(p) && !adminAllowed(req)) return forbidden(res);
+    if (ADMIN_PAGES.has(p) && !adminAllowed(req)) {
+      if ((p === '/admin' || p === '/gallery') && REMOTE_ADMIN_ENABLED) return adminLoginPage(res, p);
+      return forbidden(res);
+    }
     return serveFile(req, res, path.join(PUBLIC_DIR, PAGES[p]));
   }
 
   // ---- Server-Sent Events --------------------------------------------------
   if (p === '/events' && req.method === 'GET') {
     const role = ['display', 'controller', 'admin'].includes(url.searchParams.get('role')) ? url.searchParams.get('role') : 'controller';
-    if ((role === 'display' || role === 'admin') && !adminAllowed(req)) return forbidden(res);
+    if ((role === 'display' || role === 'admin') && !adminAllowed(req)) return denyAdminApi(req, res);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 1500\n\n');
     const id = crypto.randomUUID();
@@ -1397,11 +1646,11 @@ async function route(req, res) {
 
   // ---- Display reports & uploads ------------------------------------------
   if (p === '/api/display/report' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     return json(res, 200, handleDisplayReport(await readJson(req)));
   }
   if (p === '/api/upload' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     const sid = url.searchParams.get('session') || '';
     const name = url.searchParams.get('name') || '';
     if (!/^[\w-]+$/.test(sid) || !fs.existsSync(sessionDir(sid))) return json(res, 400, { ok: false, error: 'Unknown session' });
@@ -1410,7 +1659,8 @@ async function route(req, res) {
     if (buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(res, 400, { ok: false, error: 'Not a JPEG' });
     const dest = path.join(sessionDir(sid), name);
     await fsp.mkdir(path.dirname(dest), { recursive: true });
-    if (/^(couple_\d+_)?strip\.jpg$/.test(name) && url.searchParams.get('edited') === '1') {
+    const wasEditedStrip = /^(couple_\d+_)?strip\.jpg$/.test(name) && url.searchParams.get('edited') === '1';
+    if (wasEditedStrip) {
       const orig = path.join(sessionDir(sid), `${couplePrefix(sid)}strip_original.jpg`);
       if (!fs.existsSync(orig) && fs.existsSync(dest)) await fsp.copyFile(dest, orig);
       let picks = []; try { picks = JSON.parse(url.searchParams.get('picks') || '[]').map(v => str(v, 80)).slice(0, 4); } catch (_) {}
@@ -1418,11 +1668,12 @@ async function route(req, res) {
       log('Strip edited for', sid, picks.join(', '));
     }
     await fsp.writeFile(dest, buf);
+    if (wasEditedStrip) enqueueCloudSession(sid, { bumpNewest: true, forceStrip: true });
     return json(res, 200, { ok: true, url: sessionUrl(sid, name) });
   }
   // ---- session video (saved on this PC only; never served to other devices) ----
   if (p === '/api/video' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     const sid = url.searchParams.get('session') || '', seq = parseInt(url.searchParams.get('seq'), 10), ext = url.searchParams.get('ext') === 'mp4' ? 'mp4' : 'webm';
     if (!/^[\w-]+$/.test(sid) || !fs.existsSync(sessionDir(sid)) || !(seq >= 0)) return json(res, 400, { ok: false, error: 'Bad video upload' });
     const key = sid + '.' + ext, expected = videoSeq.get(key) || 0;
@@ -1431,22 +1682,30 @@ async function route(req, res) {
     const pfx = couplePrefix(sid), vfile = pfx ? `${pfx}video.${ext}` : `interaction.${ext}`;
     await fsp[seq === 0 ? 'writeFile' : 'appendFile'](path.join(sessionDir(sid), vfile), buf);
     videoSeq.set(key, seq + 1);
+    videoLastAt.set(key, Date.now());
     return json(res, 200, { ok: true });
   }
   if (p === '/api/video/end' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     const sid = url.searchParams.get('session') || '', ext = url.searchParams.get('ext') === 'mp4' ? 'mp4' : 'webm';
     if (!/^[\w-]+$/.test(sid)) return json(res, 400, { ok: false, error: 'Bad session' });
     const pfx = couplePrefix(sid), vfile = pfx ? `${pfx}video.${ext}` : `interaction.${ext}`;
     const f = path.join(sessionDir(sid), vfile);
     let bytes = 0; try { bytes = (await fsp.stat(f)).size; } catch (_) {}
     videoSeq.delete(sid + '.' + ext);
-    if (bytes) { updateMetaFor(sid, { video: { file: vfile, bytes } }); log('Session video saved:', sid, vfile, Math.round(bytes / 1024 / 1024 * 10) / 10, 'MB'); }
+    videoLastAt.delete(sid + '.' + ext);
+    if (bytes) {
+      updateMetaFor(sid, { video: { file: vfile, bytes } });
+      log('Session video saved:', sid, vfile, Math.round(bytes / 1024 / 1024 * 10) / 10, 'MB');
+      enqueueCloudSession(sid, { bumpNewest: true });
+    } else {
+      pumpCloudQueue();
+    }
     return json(res, 200, { ok: true, bytes });
   }
   // ---- lights ----
   if (p === '/api/lights/cue' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     const body = await readJson(req);
     if (!['idle', 'session', 'flash', 'scare', 'off'].includes(body.cue)) return json(res, 400, { ok: false, error: 'Unknown light cue' });
     if (!settings.lights.enabled && !settings.wiz.enabled) return json(res, 200, { ok: true, skipped: 'lights off' });
@@ -1455,11 +1714,11 @@ async function route(req, res) {
     return json(res, 200, { ok: true });
   }
   if (p === '/api/wiz/discover' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     return json(res, 200, { ok: true, bulbs: await wiz.discover() });
   }
   if (p === '/api/lights/raw' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     const body = await readJson(req);
     const line = String(body.line || '').trim();
     if (!/^(ROOM|FLASH|PULSE|STRIP|BREATHE|OFF|PING|LEDS|NEON|NEONINV|FLASHINV)( \d{1,5}){0,5}$/.test(line)) return json(res, 400, { ok: false, error: 'Not a lights command' });
@@ -1468,16 +1727,16 @@ async function route(req, res) {
     return json(res, 200, { ok: true });
   }
   if (p === '/api/lights/ports' && req.method === 'GET') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     return json(res, 200, { ok: true, ports: await lights.listPorts() });
   }
   if (p === '/api/lights/reconnect' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     if (settings.lights.enabled) lights.connect();
     return json(res, 200, { ok: true });
   }
   if (p === '/api/test-upload' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     const name = (url.searchParams.get('name') || '').replace(/[^\w.-]/g, '');
     const dir = path.join(DATA_DIR, 'tests', (url.searchParams.get('run') || 'run').replace(/[^\w-]/g, ''));
     await fsp.mkdir(dir, { recursive: true });
@@ -1485,8 +1744,55 @@ async function route(req, res) {
     return json(res, 200, { ok: true });
   }
 
+  // ---- Remote Admin Login / Logout -----------------------------------------
+  if (p === '/api/admin/login' && req.method === 'POST') {
+    try {
+      if (!REMOTE_ADMIN_ENABLED && !isLocal(req)) return denyAdminApi(req, res);
+      const ip = clientIp(req);
+      const rl = checkLoginRateLimit(ip);
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSec));
+        return json(res, 429, { ok: false, retryAfterSec: rl.retryAfterSec, error: `Too many login attempts. Please wait ${rl.retryAfterSec}s and try again.` });
+      }
+      const ctype = String(req.headers['content-type'] || '');
+      let candidate = '', nextPath = '/admin';
+      if (ctype.includes('application/x-www-form-urlencoded')) {
+        const raw = (await readBody(req, 16 * 1024)).toString('utf8');
+        const params = new URLSearchParams(raw);
+        candidate = String(params.get('token') || params.get('pin') || '').trim();
+        if (params.get('next') === '/gallery') nextPath = '/gallery';
+      } else {
+        const body = await readJson(req);
+        candidate = String(body.token ?? body.pin ?? '').trim();
+      }
+      if (!isLocal(req) && !safeTokenEqual(candidate, ADMIN_TOKEN)) {
+        recordLoginFailure(ip);
+        log('[auth] Failed remote admin login from', ip);
+        return json(res, 401, { ok: false, error: 'Incorrect PIN or token.' });
+      }
+      loginAttempts.delete(ip);
+      const expMs = Date.now() + ADMIN_SESSION_TTL_MS;
+      const cookieVal = `${expMs}.${signAdminSession(expMs)}`;
+      const isHttps = String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https';
+      const cookieHeader = `${ADMIN_COOKIE_NAME}=${cookieVal}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(ADMIN_SESSION_TTL_MS / 1000)}${isHttps ? '; Secure' : ''}`;
+      res.setHeader('Set-Cookie', cookieHeader);
+      log('[auth] Remote admin authenticated from', ip);
+      if (ctype.includes('application/x-www-form-urlencoded')) {
+        res.writeHead(303, { Location: nextPath, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return json(res, 200, { ok: true });
+    } catch (e) {
+      return json(res, 400, { ok: false, error: e.message || 'Invalid login request.' });
+    }
+  }
+  if (p === '/api/admin/logout' && req.method === 'POST') {
+    res.setHeader('Set-Cookie', `${ADMIN_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+    return json(res, 200, { ok: true });
+  }
+
   // ---- Operator API --------------------------------------------------------
-  if (p.startsWith('/api/') && !adminAllowed(req) && !['/api/control', '/api/state'].includes(p)) return forbidden(res);
+  if (p.startsWith('/api/') && !adminAllowed(req) && !['/api/control', '/api/state'].includes(p)) return denyAdminApi(req, res);
 
   if (p === '/api/settings' && req.method === 'GET') return json(res, 200, settingsPayload());
   if (p === '/api/settings' && req.method === 'POST') {
@@ -1650,9 +1956,160 @@ async function route(req, res) {
     broadcastStatus();
     return json(res, 200, { ok: true, nextCouple: coupleCounter.next });
   }
+  if (p === '/api/admin/recovery/reprint-last' && req.method === 'POST') {
+    try {
+      if (!adminAllowed(req)) return denyAdminApi(req, res);
+      if (!['idle', 'done'].includes(state.phase)) {
+        return json(res, 409, { ok: false, active: true, phase: state.phase, error: `A guest session is actively in progress (${state.phase}). Wait until it finishes before reprinting.` });
+      }
+      const waitSec = checkRecoveryCooldown('reprint', 10000);
+      if (waitSec > 0) {
+        res.setHeader('Retry-After', String(waitSec));
+        return json(res, 429, { ok: false, retryAfterSec: waitSec, error: `Reprint cooldown active — wait ${waitSec}s to prevent accidental double-prints.` });
+      }
+      const found = await findLatestCompletedSession();
+      if (!found) return json(res, 404, { ok: false, error: 'No completed photo strip found to reprint yet.' });
+      const { id: sid, stripFile: sfile } = found;
+      const cNo = coupleNumOf(sid);
+      const label = cNo ? `Couple ${cNo}` : sid;
+      recoveryCooldowns.reprint = Date.now();
+      if (settings.print.method === 'direct') {
+        log('[recovery] Reprint last strip requested for', sid, '(direct)');
+        directPrint(path.join(sessionDir(sid), sfile), 1, settings.print.layout, `ScareBooth recovery reprint ${sid}`).then(sheets => {
+          addPrints(sheets);
+          updateMetaFor(sid, m => ({ reprints: (m.reprints || 0) + 1 }));
+          printNotice(true, `Reprinted last strip (${label})`);
+          broadcastStatus();
+        }).catch(e => {
+          log('[recovery] Reprint failed:', e.message);
+          printNotice(false, 'Recovery reprint failed: ' + e.message);
+        });
+        return json(res, 200, { ok: true, sessionId: sid, coupleNo: cNo, cooldownSec: 10, message: `Reprinting strip for ${label}…` });
+      }
+      const jobId = 'r' + (++reprintCounter);
+      reprintJobs.set(jobId, sid);
+      if (!sendToDisplay({ cmd: 'reprint', jobId, copies: 1, stripUrl: sessionUrl(sid, sfile), layout: settings.print.layout })) {
+        reprintJobs.delete(jobId);
+        recoveryCooldowns.reprint = 0;
+        return json(res, 409, { ok: false, error: 'The booth display isn’t open, so browser printing cannot run.' });
+      }
+      log('[recovery] Reprint last strip requested for', sid, '(display)');
+      return json(res, 200, { ok: true, sessionId: sid, coupleNo: cNo, jobId, cooldownSec: 10, message: `Reprinting strip for ${label}…` });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: e.message || 'Recovery reprint failed.' });
+    }
+  }
+  if (p === '/api/admin/recovery/reset-session' && req.method === 'POST') {
+    try {
+      if (!adminAllowed(req)) return denyAdminApi(req, res);
+      const body = await readJson(req);
+      const force = body && body.force === true;
+      if (state.phase !== 'idle' && !force) {
+        const cNo = coupleNumOf(state.sessionId) || state.queueNo || null;
+        return json(res, 409, {
+          ok: false,
+          active: true,
+          requiresForce: true,
+          phase: state.phase,
+          sessionId: state.sessionId,
+          coupleNo: cNo,
+          error: `Guest session${cNo ? ' (Couple ' + cNo + ')' : ''} is currently in "${state.phase}". Confirm Force Reset only if the booth is genuinely stuck.`,
+        });
+      }
+      const waitSec = checkRecoveryCooldown('reset', 3000);
+      if (waitSec > 0) {
+        res.setHeader('Retry-After', String(waitSec));
+        return json(res, 429, { ok: false, retryAfterSec: waitSec, error: `Please wait ${waitSec}s before resetting again.` });
+      }
+      recoveryCooldowns.reset = Date.now();
+      const wasPhase = state.phase, wasSid = state.sessionId;
+      watchdog = clearTimer(watchdog);
+      inactivityTimer = clearTimer(inactivityTimer);
+      doneTimer = clearTimer(doneTimer);
+      nextShotTimer = clearTimer(nextShotTimer);
+      if (wasPhase === 'idle') {
+        state.pendingCmd = null;
+        broadcastStatus();
+        log('[recovery] Cleared idle timers');
+        return json(res, 200, { ok: true, wasIdle: true, phase: 'idle', nextCouple: coupleCounter.next, message: 'Booth is already idle — cleared any hung timers.' });
+      }
+      if (wasSid && !state.stripUrl) rewindCoupleFor(wasSid);
+      resetToIdle('Session reset by staff Quick Recovery.');
+      broadcastStatus();
+      log('[recovery] Force-reset stuck session from phase', wasPhase, wasSid || '-');
+      return json(res, 200, { ok: true, forced: true, phase: 'idle', nextCouple: coupleCounter.next, message: `Session safely reset to idle (next: Couple ${coupleCounter.next}).` });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: e.message || 'Session reset failed.' });
+    }
+  }
+  if (p === '/api/admin/recovery/test-lights-mic' && req.method === 'POST') {
+    try {
+      if (!adminAllowed(req)) return denyAdminApi(req, res);
+      if (state.phase !== 'idle') {
+        return json(res, 409, { ok: false, active: true, phase: state.phase, error: `Cannot test lights & mic while a guest session is running (${state.phase}). Wait until the booth is idle.` });
+      }
+      const waitSec = checkRecoveryCooldown('test', 5000);
+      if (waitSec > 0) {
+        res.setHeader('Retry-After', String(waitSec));
+        return json(res, 429, { ok: false, retryAfterSec: waitSec, error: `Please wait ${waitSec}s before running another hardware check.` });
+      }
+      recoveryCooldowns.test = Date.now();
+      const usbOn = !!(settings.lights && settings.lights.enabled);
+      const wizOn = !!(settings.wiz && settings.wiz.enabled);
+      if (usbOn) {
+        try { lights.cue('flash', { ms: 600 }); setTimeout(() => { if (state.phase === 'idle') lights.cue('idle'); }, 750); } catch (_) {}
+      }
+      if (wizOn) {
+        try { wiz.cue('session'); setTimeout(() => { if (state.phase === 'idle') wiz.cue('idle'); }, 900); } catch (_) {}
+      }
+      const mh = effectiveMicHealth();
+      const mics = Array.isArray(cameraStatus.mics) ? cameraStatus.mics : [];
+      const lightSummary = (!usbOn && !wizOn)
+        ? 'Lights off in settings'
+        : [usbOn ? (lights.status && lights.status.connected ? `USB lights pulsed (${lights.status.port})` : 'USB lights disconnected') : null, wizOn ? 'WiZ pulse sent' : null].filter(Boolean).join(' + ');
+      const micSummary = !settings.record || !settings.record.enabled || !settings.record.audio
+        ? 'Mic recording disabled'
+        : !displayOnline()
+          ? 'Display offline (cannot inspect mics)'
+          : mics.length === 0
+            ? '⚠ 0 microphones detected!'
+            : `${mics.length} mic(s) connected (${mh.micDeviceLabel || mics[0].label || 'Default'}) · status: ${mh.micStatusReason}` +
+              (lastMicHealth ? ` · last session detected=${lastMicHealth.micAudioDetected} (peak ${(Number(lastMicHealth.micPeakRms) || 0).toFixed(4)})` : '');
+      log('[recovery] Lights & Mic check —', lightSummary, '|', micSummary);
+      return json(res, 200, {
+        ok: true,
+        cooldownSec: 5,
+        lights: { usbEnabled: usbOn, usbConnected: !!(lights.status && lights.status.connected), wizEnabled: wizOn, summary: lightSummary },
+        mic: { ...mh, connectedCount: mics.length, devices: mics.map(d => d.label), lastSession: lastMicHealth, summary: micSummary },
+        message: `${lightSummary} · ${micSummary}`,
+      });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: e.message || 'Hardware test failed.' });
+    }
+  }
+  if (p === '/api/admin/cloud/pause' && req.method === 'POST') {
+    try {
+      if (!adminAllowed(req)) return denyAdminApi(req, res);
+      const body = await readJson(req);
+      const pause = body && body.paused !== undefined ? !!body.paused : !cloudState.operatorPaused;
+      setCloudOperatorPaused(pause);
+      return json(res, 200, { ok: true, cloudUpload: cloudStatusPayload() });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: e.message || 'Could not toggle upload queue.' });
+    }
+  }
+  if (p === '/api/admin/cloud/retry' && req.method === 'POST') {
+    try {
+      if (!adminAllowed(req)) return denyAdminApi(req, res);
+      const retried = await retryFailedCloudUploads();
+      return json(res, 200, { ok: true, retried, cloudUpload: cloudStatusPayload() });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: e.message || 'Could not retry failed uploads.' });
+    }
+  }
   if (p === '/api/status' && req.method === 'GET') return json(res, 200, statusPayload());
   if (p === '/api/admin/session-photos' && req.method === 'GET') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     const sid = url.searchParams.get('id') || '';
     if (!/^[\w-]+$/.test(sid) || !fs.existsSync(sessionDir(sid))) return json(res, 404, { ok: false, error: 'Unknown session' });
     const dir = sessionDir(sid), pfx = couplePrefix(sid);
@@ -1674,7 +2131,7 @@ async function route(req, res) {
     return json(res, 200, { ok: true, id: sid, base: sessionUrl(sid, ''), stripFile: stripFileOf(sid), slots, hasOriginal: top.includes(origName) });
   }
   if (p === '/api/admin/restore-strip' && req.method === 'POST') {
-    if (!adminAllowed(req)) return forbidden(res);
+    if (!adminAllowed(req)) return denyAdminApi(req, res);
     const sid = String((await readJson(req)).sessionId || '');
     if (!/^[\w-]+$/.test(sid) || !fs.existsSync(sessionDir(sid))) return json(res, 404, { ok: false, error: 'Unknown session.' });
     const pfx = couplePrefix(sid);
@@ -1886,6 +2343,17 @@ server.listen(PORT, '0.0.0.0', () => {
       const all = lanUrls(), real = all.filter(u => u.rank < 10), list = real.length ? real : all;
       return list.length ? list.map(u => `     ${u.url}    (${u.iface})`) : ['     (no network adapter found — connect the PC to Wi-Fi/LAN)'];
     })(),
+    ...(REMOTE_ADMIN_ENABLED ? [
+      '  Remote operator console (PIN/token protected):',
+      ...(() => {
+        const all = lanUrls(), real = all.filter(u => u.rank < 10), list = real.length ? real : all;
+        return list.map(u => `     http://${u.ip}:${PORT}/admin    (${u.iface})`);
+      })(),
+    ] : []),
+    ...(ALLOW_REMOTE_ADMIN && !ADMIN_TOKEN ? [
+      '  ⚠ WARNING: SCAREBOOTH_ALLOW_REMOTE_ADMIN=1 is set WITHOUT SCAREBOOTH_ADMIN_TOKEN!',
+      '    Remote /admin access is REFUSED (fail-closed) until SCAREBOOTH_ADMIN_TOKEN is set.',
+    ] : []),
     '',
     `  Photos are saved in: ${SESSIONS_DIR}`,
     '  Keep this window open while the booth is running. Press Ctrl+C to stop.',
@@ -1893,6 +2361,11 @@ server.listen(PORT, '0.0.0.0', () => {
   ];
   console.log(lines.join('\n'));
   log('Server listening on port', PORT);
+  if (ALLOW_REMOTE_ADMIN && !ADMIN_TOKEN) {
+    log('WARNING: SCAREBOOTH_ALLOW_REMOTE_ADMIN=1 set without SCAREBOOTH_ADMIN_TOKEN / SCAREBOOTH_ADMIN_PIN — refusing all remote /admin connections (fail-closed).');
+  } else if (REMOTE_ADMIN_ENABLED) {
+    log('Remote /admin authentication enabled (token/PIN required for non-localhost requests).');
+  }
 });
 
 // ===========================================================================
@@ -2007,7 +2480,511 @@ setInterval(() => { // react to console changes
   if (k !== lastShareKey) { lastShareKey = k; tunnel.restarts = 0; startTunnel(); }
 }, 1000);
 
-function shutdown() { log('Shutting down'); stopTunnel(); try { lights.disconnect(); } catch (_) {} try { wiz.close(); } catch (_) {} try { saveSettings(); } catch (_) {} process.exit(0); }
+// ===========================================================================
+// Post-Session Google Drive Upload Queue (Sequential, Session-Aware, LIFO)
+// ===========================================================================
+function isSessionVideoOpen(sid) {
+  return !!(sid && (videoSeq.has(sid + '.mp4') || videoSeq.has(sid + '.webm')));
+}
+function isCloudBlockedBySession() {
+  return !['idle', 'done'].includes(state.phase) || !!state.pendingCmd || videoSeq.size > 0;
+}
+function cloudCounts() {
+  let uploaded = cloudState.uploadedBaseCount, pending = 0, failed = 0;
+  for (const e of cloudState.sessions.values()) {
+    if (e.status === 'uploaded') uploaded++;
+    else if (e.status === 'failed') failed++;
+    else if (e.status === 'pending' || e.status === 'uploading' || e.status === 'paused') pending++;
+  }
+  return { uploaded, pending, failed };
+}
+function cloudStatusPayload() {
+  const counts = cloudCounts();
+  const blockedBySession = isCloudBlockedBySession();
+  let stateLabel = 'Unconfigured';
+  if (cloudState.configured) {
+    if (cloudState.busy && cloudState.activeItem) {
+      const a = cloudState.activeItem;
+      const who = a.coupleNo ? `Couple ${a.coupleNo}` : a.sessionId;
+      stateLabel = `Uploading ${a.kind} (${who})`;
+    } else if (cloudState.operatorPaused) {
+      stateLabel = 'Paused by Operator';
+    } else if (blockedBySession) {
+      stateLabel = videoSeq.size > 0 && state.phase === 'done' ? 'Paused — Closing Session Video' : 'Paused — Session Active';
+    } else if (counts.pending > 0) {
+      stateLabel = 'Queued';
+    } else if (counts.failed > 0) {
+      stateLabel = 'Attention — Retry Needed';
+    } else {
+      stateLabel = 'Idle — Up to Date';
+    }
+  }
+  return {
+    configured: cloudState.configured,
+    mode: cloudState.mode,
+    pausedByOperator: cloudState.operatorPaused,
+    pausedBySession: blockedBySession,
+    uploading: cloudState.busy,
+    stateLabel,
+    counts,
+    activeItem: cloudState.activeItem,
+    lastError: cloudState.lastError || '',
+    folderUrl: cloudState.folderUrl || null,
+  };
+}
+function onCloudSessionTransition() {
+  if (!cloudState.configured) return;
+  if (!isCloudBlockedBySession() && !cloudState.operatorPaused) scheduleCloudPump(200);
+}
+function scheduleCloudPump(delayMs = 150) {
+  if (!cloudState.configured) return;
+  clearTimeout(cloudState.pumpTimer);
+  cloudState.pumpTimer = setTimeout(() => { cloudState.pumpTimer = null; pumpCloudQueue(); }, delayMs);
+}
+function inspectSessionFilesForCloud(sid) {
+  const dir = sessionDir(sid);
+  if (!fs.existsSync(dir)) return null;
+  let files = [];
+  try { files = fs.readdirSync(dir); } catch (_) { return null; }
+  const stripFile = files.find(f => /^(couple_\d+_)?strip\.(jpg|jpeg|png)$/i.test(f)) || null;
+  const rawVideo = files.find(f => /^(couple_\d+_video|interaction)\.(mp4|webm)$/i.test(f)) || null;
+  const videoOpen = isSessionVideoOpen(sid);
+  let videoFile = null;
+  if (rawVideo && !videoOpen) {
+    try { if (fs.statSync(path.join(dir, rawVideo)).size > 0) videoFile = rawVideo; } catch (_) {}
+  }
+  let meta = {};
+  try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')); } catch (_) {}
+  return { dir, stripFile, videoFile, videoOpen, meta };
+}
+function enqueueCloudSession(sid, opts = {}) {
+  try {
+    if (!sid || !/^[\w-]+$/.test(sid)) return false;
+    const info = inspectSessionFilesForCloud(sid);
+    if (!info) return false;
+    const { stripFile, videoFile, videoOpen, meta } = info;
+    if (!stripFile && !videoFile) return false;
+    if (!cloudState.configured) return false;
+
+    const uploadedFiles = (meta && isObj(meta.cloudUploadedFiles)) ? { ...meta.cloudUploadedFiles } : {};
+    if (opts.forceStrip) delete uploadedFiles.strip;
+    if (opts.forceAll) { delete uploadedFiles.strip; delete uploadedFiles.video; }
+
+    const stripDone = !stripFile || uploadedFiles.strip === stripFile;
+    const videoDone = !videoFile || uploadedFiles.video === videoFile;
+
+    const existing = cloudState.sessions.get(sid);
+    if (stripDone && videoDone && !videoOpen) {
+      if (existing) {
+        existing.stripFile = stripFile;
+        existing.videoFile = videoFile;
+        existing.stripDone = true;
+        existing.videoDone = true;
+        existing.status = 'uploaded';
+      }
+      if (meta.cloudUploadStatus !== 'uploaded') {
+        updateMetaFor(sid, { cloudUploadStatus: 'uploaded', cloudUploadedFiles: uploadedFiles, cloudUploadError: null });
+      }
+      broadcastStatus();
+      return false;
+    }
+
+    // If this session was previously counted in uploadedBaseCount (e.g. strip uploaded earlier, now video closed), move it into active map cleanly
+    if (!existing && meta.cloudUploadStatus === 'uploaded' && cloudState.uploadedBaseCount > 0) {
+      cloudState.uploadedBaseCount--;
+    }
+
+    const nextStatus = cloudState.operatorPaused ? 'paused' : 'pending';
+    const entry = existing || {
+      sid,
+      coupleNo: meta.coupleNo || coupleNumOf(sid) || null,
+      orderKey: 0,
+      stripFile: null,
+      videoFile: null,
+      stripDone: false,
+      videoDone: false,
+      status: nextStatus,
+      error: '',
+    };
+    entry.stripFile = stripFile;
+    entry.videoFile = videoFile;
+    entry.stripDone = stripDone;
+    entry.videoDone = videoDone;
+    if (entry.status !== 'uploading') entry.status = nextStatus;
+    entry.error = '';
+    if (opts.bumpNewest || !entry.orderKey) entry.orderKey = ++cloudState.orderSeq;
+    cloudState.sessions.set(sid, entry);
+
+    updateMetaFor(sid, {
+      cloudUploadStatus: nextStatus,
+      cloudUploadedFiles: uploadedFiles,
+      cloudUploadError: null,
+    });
+    broadcastStatus();
+    scheduleCloudPump(150);
+    return true;
+  } catch (e) {
+    log('[gdrive] Queue enqueue warning:', e.message);
+    return false;
+  }
+}
+function setCloudOperatorPaused(paused) {
+  cloudState.operatorPaused = !!paused;
+  for (const e of cloudState.sessions.values()) {
+    if (paused && e.status === 'pending') {
+      e.status = 'paused';
+      updateMetaFor(e.sid, { cloudUploadStatus: 'paused' });
+    } else if (!paused && e.status === 'paused') {
+      e.status = 'pending';
+      updateMetaFor(e.sid, { cloudUploadStatus: 'pending' });
+    }
+  }
+  log('[gdrive] Queue', cloudState.operatorPaused ? 'paused by operator' : 'resumed by operator');
+  broadcastStatus();
+  if (!cloudState.operatorPaused) scheduleCloudPump(100);
+}
+async function retryFailedCloudUploads() {
+  let count = 0;
+  cloudState.lastError = '';
+  for (const e of cloudState.sessions.values()) {
+    if (e.status === 'failed') {
+      e.status = cloudState.operatorPaused ? 'paused' : 'pending';
+      e.error = '';
+      e.orderKey = ++cloudState.orderSeq;
+      updateMetaFor(e.sid, { cloudUploadStatus: e.status, cloudUploadError: null });
+      count++;
+    }
+  }
+  broadcastStatus();
+  if (count > 0 && !cloudState.operatorPaused) scheduleCloudPump(100);
+  log('[gdrive] Retrying', count, 'failed session upload(s)');
+  return count;
+}
+
+// ---- Zero-dependency HTTPS JSON & Resumable Upload helpers for Google Drive REST v3
+function httpsJsonRequest(urlStr, opts = {}, bodyBuf = null, timeoutMs = 30000) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const headers = { ...(opts.headers || {}) };
+    if (bodyBuf && headers['Content-Length'] === undefined) headers['Content-Length'] = bodyBuf.length;
+    const req = https.request({
+      hostname: u.hostname,
+      port: u.port || 443,
+      path: u.pathname + u.search,
+      method: opts.method || 'GET',
+      headers,
+      timeout: timeoutMs,
+    }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let data = null;
+        try { data = text ? JSON.parse(text) : {}; } catch (_) {}
+        resolve({ status: res.statusCode || 0, headers: res.headers, text, data });
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('Google Drive request timed out')));
+    req.on('error', reject);
+    if (bodyBuf) req.write(bodyBuf);
+    req.end();
+  });
+}
+async function getGdriveAccessToken() {
+  if (cloudState.oauthToken && Date.now() < cloudState.oauthExpMs) return cloudState.oauthToken;
+  const form = new URLSearchParams({
+    client_id: GDRIVE_CFG.clientId,
+    client_secret: GDRIVE_CFG.clientSecret,
+    refresh_token: GDRIVE_CFG.refreshToken,
+    grant_type: 'refresh_token',
+  }).toString();
+  const res = await httpsJsonRequest('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  }, Buffer.from(form, 'utf8'), 20000);
+  if (res.status < 200 || res.status >= 300 || !res.data || !res.data.access_token) {
+    throw new Error('Google OAuth token refresh failed (' + res.status + '): ' + ((res.data && (res.data.error_description || res.data.error)) || res.text.slice(0, 140)));
+  }
+  cloudState.oauthToken = res.data.access_token;
+  const ttlSec = Math.max(60, (Number(res.data.expires_in) || 3600) - 90);
+  cloudState.oauthExpMs = Date.now() + ttlSec * 1000;
+  return cloudState.oauthToken;
+}
+async function ensureGdriveDateFolder(token, dateStr) {
+  const rootId = GDRIVE_CFG.folderId || 'root';
+  if (!GDRIVE_CFG.dateSubfolder || !dateStr) return rootId;
+  if (cloudState.dateFolders.has(dateStr)) return cloudState.dateFolders.get(dateStr);
+  const safeDate = dateStr.replace(/[^0-9-]/g, '');
+  const q = `mimeType='application/vnd.google-apps.folder' and name='${safeDate}' and '${rootId.replace(/'/g, "\\'")}' in parents and trashed=false`;
+  const searchUrl = 'https://www.googleapis.com/drive/v3/files?spaces=drive&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name)&q=' + encodeURIComponent(q);
+  const found = await httpsJsonRequest(searchUrl, { headers: { Authorization: `Bearer ${token}` } }, null, 20000);
+  if (found.status >= 200 && found.status < 300 && found.data && Array.isArray(found.data.files) && found.data.files.length > 0) {
+    const id = found.data.files[0].id;
+    cloudState.dateFolders.set(dateStr, id);
+    return id;
+  }
+  const metaBuf = Buffer.from(JSON.stringify({ name: safeDate, mimeType: 'application/vnd.google-apps.folder', parents: [rootId] }), 'utf8');
+  const created = await httpsJsonRequest('https://www.googleapis.com/drive/v3/files?fields=id&supportsAllDrives=true', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8' },
+  }, metaBuf, 20000);
+  if (created.status < 200 || created.status >= 300 || !created.data || !created.data.id) {
+    throw new Error('Could not create Drive date folder (' + created.status + ')');
+  }
+  cloudState.dateFolders.set(dateStr, created.data.id);
+  return created.data.id;
+}
+async function gdriveRestUpload(localPath, remoteName, mimeType, dateStr) {
+  const st = await fsp.stat(localPath);
+  const token = await getGdriveAccessToken();
+  const parentId = await ensureGdriveDateFolder(token, dateStr);
+  const initMeta = Buffer.from(JSON.stringify({ name: remoteName, parents: parentId ? [parentId] : undefined }), 'utf8');
+  const initRes = await httpsJsonRequest('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,webViewLink&supportsAllDrives=true', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': mimeType,
+      'X-Upload-Content-Length': String(st.size),
+    },
+  }, initMeta, 25000);
+  const uploadUri = initRes.headers && initRes.headers.location;
+  if (initRes.status < 200 || initRes.status >= 300 || !uploadUri) {
+    throw new Error('Drive resumable init failed (' + initRes.status + '): ' + ((initRes.data && initRes.data.error && initRes.data.error.message) || initRes.text.slice(0, 160)));
+  }
+  const uploaded = await new Promise((resolve, reject) => {
+    const u = new URL(uploadUri);
+    const req = https.request({
+      hostname: u.hostname,
+      port: u.port || 443,
+      path: u.pathname + u.search,
+      method: 'PUT',
+      headers: { 'Content-Type': mimeType, 'Content-Length': st.size },
+      timeout: 180000,
+    }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let data = null; try { data = text ? JSON.parse(text) : {}; } catch (_) {}
+        if ((res.statusCode || 0) >= 200 && (res.statusCode || 0) < 300 && data && data.id) resolve(data);
+        else reject(new Error('Drive file transfer failed (' + res.statusCode + '): ' + ((data && data.error && data.error.message) || text.slice(0, 160))));
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('Drive file transfer timed out')));
+    req.on('error', reject);
+    const rs = fs.createReadStream(localPath);
+    rs.on('error', err => { req.destroy(err); reject(err); });
+    rs.pipe(req);
+  });
+  const folderUrl = parentId && parentId !== 'root' ? `https://drive.google.com/drive/folders/${parentId}` : 'https://drive.google.com/drive/my-drive';
+  cloudState.folderUrl = folderUrl;
+  return {
+    id: uploaded.id,
+    webViewLink: uploaded.webViewLink || `https://drive.google.com/file/d/${uploaded.id}/view`,
+    folderUrl,
+  };
+}
+function findRcloneBin() {
+  if (GDRIVE_CFG.rcloneBin && fs.existsSync(GDRIVE_CFG.rcloneBin)) return GDRIVE_CFG.rcloneBin;
+  const exe = IS_WIN ? 'rclone.exe' : 'rclone';
+  const localTool = path.join(ROOT, 'tools', exe);
+  if (fs.existsSync(localTool)) return localTool;
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    if (dir && fs.existsSync(path.join(dir, exe))) return path.join(dir, exe);
+  }
+  return exe;
+}
+function rcloneUpload(localPath, remoteName, dateStr) {
+  return new Promise((resolve, reject) => {
+    const bin = findRcloneBin();
+    const base = GDRIVE_CFG.rcloneRemote.replace(/\/+$/, '');
+    const sub = GDRIVE_CFG.dateSubfolder && dateStr ? `${dateStr}/` : '';
+    const dest = `${base}/${sub}${remoteName}`;
+    execFile(bin, ['copyto', localPath, dest, '--quiet'], { windowsHide: true, timeout: 180000 }, (err, _stdout, stderr) => {
+      if (err) return reject(new Error((String(stderr || '').trim() || err.message || 'rclone failed').slice(0, 220)));
+      resolve({ id: dest, webViewLink: null, folderUrl: null });
+    });
+  });
+}
+async function mockDriveUpload(localPath, remoteName, dateStr) {
+  if (GDRIVE_CFG.mockDelayMs > 0) await new Promise(r => setTimeout(r, GDRIVE_CFG.mockDelayMs));
+  if (GDRIVE_CFG.mockFailOnce && !cloudState.mockFailedOnce) {
+    cloudState.mockFailedOnce = true;
+    throw new Error('Simulated transient Drive error');
+  }
+  const subDir = GDRIVE_CFG.dateSubfolder && dateStr ? path.join(GDRIVE_CFG.mockDir, dateStr) : GDRIVE_CFG.mockDir;
+  await fsp.mkdir(subDir, { recursive: true });
+  const dest = path.join(subDir, remoteName);
+  await fsp.copyFile(localPath, dest);
+  await fsp.appendFile(path.join(GDRIVE_CFG.mockDir, 'upload-order.log'), `${new Date().toISOString()}\t${remoteName}\n`);
+  return { id: 'mock:' + remoteName, webViewLink: 'https://drive.google.com/mock/' + encodeURIComponent(remoteName), folderUrl: 'https://drive.google.com/mock/folder' };
+}
+function sessionDateFolder(sid) {
+  const m = /(\d{4}-\d{2}-\d{2})/.exec(sid || '');
+  return m ? m[1] : new Date().toISOString().slice(0, 10);
+}
+function remoteFileNameFor(sid, fileName) {
+  if (/^couple_\d+_/i.test(fileName)) {
+    const dm = /(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})/.exec(sid || '');
+    const ext = path.extname(fileName);
+    const stem = path.basename(fileName, ext);
+    return dm ? `${stem}_${dm[1]}${ext}` : fileName;
+  }
+  return `${sid}_${fileName}`;
+}
+async function uploadSingleCloudFile(localPath, remoteName, mimeType, dateStr) {
+  if (cloudState.mode === 'mock') return mockDriveUpload(localPath, remoteName, dateStr);
+  if (cloudState.mode === 'oauth') return gdriveRestUpload(localPath, remoteName, mimeType, dateStr);
+  if (cloudState.mode === 'rclone') return rcloneUpload(localPath, remoteName, dateStr);
+  throw new Error('Google Drive upload is not configured.');
+}
+
+// Strictly sequential worker (concurrency = 1, LIFO newest-session-first, strip-before-video)
+async function pumpCloudQueue() {
+  if (!cloudState.configured || cloudState.busy || cloudState.operatorPaused || isCloudBlockedBySession()) {
+    broadcastStatus();
+    return;
+  }
+  // Pick newest pending session first (LIFO: highest orderKey)
+  let chosen = null;
+  for (const e of cloudState.sessions.values()) {
+    if (e.status !== 'pending') continue;
+    // Refresh file availability (e.g. if video finished after strip was queued)
+    const fresh = inspectSessionFilesForCloud(e.sid);
+    if (!fresh) { cloudState.sessions.delete(e.sid); continue; }
+    const up = (fresh.meta && isObj(fresh.meta.cloudUploadedFiles)) ? fresh.meta.cloudUploadedFiles : {};
+    e.stripFile = fresh.stripFile;
+    e.videoFile = fresh.videoFile;
+    e.stripDone = !e.stripFile || up.strip === e.stripFile;
+    e.videoDone = !e.videoFile || up.video === e.videoFile;
+    if (e.stripDone && e.videoDone) {
+      if (!fresh.videoOpen) {
+        e.status = 'uploaded';
+        updateMetaFor(e.sid, { cloudUploadStatus: 'uploaded', cloudUploadError: null });
+      }
+      continue;
+    }
+    if (!chosen || e.orderKey > chosen.orderKey) chosen = e;
+  }
+  if (!chosen) {
+    broadcastStatus();
+    return;
+  }
+
+  // Strip-first, video-second
+  const kind = !chosen.stripDone && chosen.stripFile ? 'strip' : (!chosen.videoDone && chosen.videoFile ? 'video' : null);
+  if (!kind) {
+    broadcastStatus();
+    return;
+  }
+  const fileName = kind === 'strip' ? chosen.stripFile : chosen.videoFile;
+  const localPath = path.join(sessionDir(chosen.sid), fileName);
+  if (!fs.existsSync(localPath)) {
+    if (kind === 'strip') chosen.stripDone = true; else chosen.videoDone = true;
+    scheduleCloudPump(50);
+    return;
+  }
+
+  const ext = path.extname(fileName).toLowerCase();
+  const mimeType = MIME[ext] || (kind === 'strip' ? 'image/jpeg' : 'video/mp4');
+  const remoteName = remoteFileNameFor(chosen.sid, fileName);
+  const dateStr = sessionDateFolder(chosen.sid);
+
+  cloudState.busy = true;
+  chosen.status = 'uploading';
+  cloudState.activeItem = { sessionId: chosen.sid, coupleNo: chosen.coupleNo, kind, fileName, remoteName, startedAt: Date.now() };
+  updateMetaFor(chosen.sid, { cloudUploadStatus: 'uploading' });
+  broadcastStatus();
+
+  try {
+    const res = await uploadSingleCloudFile(localPath, remoteName, mimeType, dateStr);
+    // Re-inspect after upload in case video closed while strip was uploading
+    const after = inspectSessionFilesForCloud(chosen.sid);
+    const prevMeta = (after && after.meta) || {};
+    const uploadedFiles = { ...(isObj(prevMeta.cloudUploadedFiles) ? prevMeta.cloudUploadedFiles : {}), [kind]: fileName };
+    const fileIds = { ...(isObj(prevMeta.cloudFileIds) ? prevMeta.cloudFileIds : {}), [kind]: res.id || remoteName };
+    const viewLinks = { ...(isObj(prevMeta.cloudViewLinks) ? prevMeta.cloudViewLinks : {}) };
+    if (res.webViewLink) viewLinks[kind] = res.webViewLink;
+    const folderUrl = res.folderUrl || prevMeta.cloudFolderUrl || cloudState.folderUrl || null;
+
+    if (after) {
+      chosen.stripFile = after.stripFile;
+      chosen.videoFile = after.videoFile;
+    }
+    chosen.stripDone = !chosen.stripFile || uploadedFiles.strip === chosen.stripFile;
+    chosen.videoDone = !chosen.videoFile || uploadedFiles.video === chosen.videoFile;
+    const allDone = chosen.stripDone && chosen.videoDone && !(after && after.videoOpen);
+
+    chosen.status = allDone ? 'uploaded' : (cloudState.operatorPaused ? 'paused' : 'pending');
+    chosen.error = '';
+    updateMetaFor(chosen.sid, {
+      cloudUploadStatus: chosen.status,
+      cloudUploadedAt: allDone ? new Date().toISOString() : (prevMeta.cloudUploadedAt || null),
+      cloudUploadedFiles: uploadedFiles,
+      cloudFileIds: fileIds,
+      cloudViewLinks: Object.keys(viewLinks).length ? viewLinks : null,
+      cloudFolderUrl: folderUrl,
+      cloudUploadError: null,
+    });
+    log('[gdrive] Uploaded', kind, remoteName, 'for', chosen.sid);
+  } catch (err) {
+    const msg = str(err && err.message ? err.message : String(err), 260);
+    chosen.status = 'failed';
+    chosen.error = msg;
+    cloudState.lastError = `${chosen.coupleNo ? 'Couple ' + chosen.coupleNo : chosen.sid} (${kind}): ${msg}`;
+    updateMetaFor(chosen.sid, { cloudUploadStatus: 'failed', cloudUploadError: msg });
+    log('[gdrive] Upload failed for', chosen.sid, kind + ':', msg);
+  } finally {
+    cloudState.busy = false;
+    cloudState.activeItem = null;
+    broadcastStatus();
+    if (!cloudState.operatorPaused && !isCloudBlockedBySession()) scheduleCloudPump(250);
+  }
+}
+
+async function scanCloudBacklogOnStartup() {
+  try {
+    const rawIds = (await fsp.readdir(SESSIONS_DIR)).filter(f => /^[\w-]+$/.test(f));
+    const withTime = await Promise.all(rawIds.map(async id => {
+      try { const st = await fsp.stat(sessionDir(id)); return st.isDirectory() ? { id, t: st.mtimeMs } : null; } catch (_) { return null; }
+    }));
+    const newestFirst = withTime.filter(Boolean).sort((a, b) => b.t - a.t);
+    let alreadyUploaded = 0;
+    const backlogCandidates = [];
+    for (const item of newestFirst) {
+      const info = inspectSessionFilesForCloud(item.id);
+      if (!info) continue;
+      const { stripFile, videoFile, meta } = info;
+      if (!stripFile && !videoFile) continue;
+      if (meta.cancelled && !stripFile) continue;
+      const up = isObj(meta.cloudUploadedFiles) ? meta.cloudUploadedFiles : {};
+      const sDone = !stripFile || up.strip === stripFile;
+      const vDone = !videoFile || up.video === videoFile;
+      if (sDone && vDone && meta.cloudUploadStatus === 'uploaded') {
+        alreadyUploaded++;
+      } else if (cloudState.configured && backlogCandidates.length < GDRIVE_CFG.backlogLimit) {
+        backlogCandidates.push(item.id);
+      }
+    }
+    cloudState.uploadedBaseCount = alreadyUploaded;
+    if (cloudState.configured && backlogCandidates.length > 0) {
+      // Enqueue oldest-to-newest so the newest completed session gets the highest orderKey (LIFO)
+      for (const sid of backlogCandidates.reverse()) {
+        enqueueCloudSession(sid, { bumpNewest: true });
+      }
+      log('[gdrive] Startup scan queued', backlogCandidates.length, 'session(s) in newest-first LIFO order (mode:', cloudState.mode + ')');
+    } else if (cloudState.configured) {
+      log('[gdrive] Cloud upload ready (mode:', cloudState.mode + ', 0 backlog sessions pending)');
+    }
+    broadcastStatus();
+  } catch (e) {
+    log('[gdrive] Startup scan warning:', e.message);
+  }
+}
+setTimeout(scanCloudBacklogOnStartup, 900);
+
+function shutdown() { log('Shutting down'); clearTimeout(cloudState.pumpTimer); stopTunnel(); try { lights.disconnect(); } catch (_) {} try { wiz.close(); } catch (_) {} try { saveSettings(); } catch (_) {} process.exit(0); }
 process.on('exit', () => { try { tunnel.proc && tunnel.proc.kill(); } catch (_) {} });
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

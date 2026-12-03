@@ -420,6 +420,8 @@
     $('#printCount').textContent = `Sheets printed: ${s.prints}`;
     renderLights(s.lights); renderWiz(s.wiz); renderMicSelect();
     renderMicHealth(s.micHealth, s.lastMicHealth);
+    renderRecoveryState(s);
+    renderCloudQueue(s.cloudUpload);
     const t = s.tunnel || {};
     const label = { online: 'Internet link online', starting: 'Connecting…', offline: 'Internet link offline', missing: 'Tunnel tool not installed', off: 'Internet link off (booth Wi-Fi only)' }[t.status] || t.status;
     const ts = $('#tunnelStatus');
@@ -757,6 +759,226 @@
   $('#printerSelect').addEventListener('change', () => setTimeout(loadPrintQueue, 300));
   setTimeout(loadPrintQueue, 1000);
   setInterval(loadPrintQueue, 5000);
+
+  // ---- Quick Recovery (guarded, rate-limited staff actions) & Remote Lock
+  let forceResetTimer = null;
+  function showRecoveryMsg(msg, kind = '') {
+    const el = $('#recoveryFeedback');
+    if (!el) return;
+    el.hidden = !msg;
+    el.className = 'recovery-feedback' + (kind ? ' ' + kind : '');
+    el.textContent = msg || '';
+  }
+  function hideForceReset() {
+    clearTimeout(forceResetTimer);
+    if ($('#recForceRow')) $('#recForceRow').hidden = true;
+  }
+  function startCooldown(btn, subEl, sec, defaultSub) {
+    if (!btn) return;
+    let left = Math.max(1, Math.round(sec));
+    btn.disabled = true;
+    const tick = () => {
+      if (subEl) subEl.textContent = `Cooldown: wait ${left}s…`;
+      if (left <= 0) {
+        clearInterval(iv);
+        btn.disabled = false;
+        if (subEl) subEl.textContent = defaultSub;
+        if (status) renderRecoveryState(status);
+      }
+      left--;
+    };
+    const iv = setInterval(tick, 1000);
+    tick();
+  }
+  function renderRecoveryState(s) {
+    if (!s) return;
+    const isRemoteHost = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    if ($('#adminLogoutBtn')) $('#adminLogoutBtn').hidden = !(s.remoteAdminEnabled && isRemoteHost);
+    const activeGuest = !['idle', 'done'].includes(s.phase);
+    const notIdle = s.phase !== 'idle';
+    if ($('#recPhaseHint')) {
+      $('#recPhaseHint').textContent = notIdle
+        ? `Session active (${s.phase}${s.currentCouple ? ' · Couple ' + s.currentCouple : ''}) — destructive tests paused`
+        : 'Booth is idle — all recovery actions ready';
+    }
+    if (!notIdle) hideForceReset();
+    const testBtn = $('#recTestBtn'), testSub = $('#recTestSub');
+    if (testBtn && !testBtn.dataset.cooling) {
+      testBtn.disabled = notIdle;
+      if (testSub) testSub.textContent = notIdle ? `Paused during "${s.phase}"` : 'Short light pulse + mic check (idle only)';
+    }
+    const repBtn = $('#recReprintBtn'), repSub = $('#recReprintSub');
+    if (repBtn && !repBtn.dataset.cooling) {
+      repBtn.disabled = activeGuest;
+      if (repSub) repSub.textContent = activeGuest ? `Paused during "${s.phase}"` : 'Reprint latest finished strip · 10s cooldown';
+    }
+  }
+  if ($('#recReprintBtn')) $('#recReprintBtn').addEventListener('click', async () => {
+    const btn = $('#recReprintBtn'), sub = $('#recReprintSub');
+    btn.disabled = true;
+    try {
+      const r = await api('/api/admin/recovery/reprint-last', { json: {} });
+      toast(r.message || 'Reprinting last strip…', true);
+      showRecoveryMsg(r.message || 'Reprint sent.', 'good');
+      log(r.message || 'Recovery reprint sent.');
+      btn.dataset.cooling = '1';
+      startCooldown(btn, sub, r.cooldownSec || 10, 'Reprint latest finished strip · 10s cooldown');
+      setTimeout(() => { delete btn.dataset.cooling; if (status) renderRecoveryState(status); }, ((r.cooldownSec || 10) + 1) * 1000);
+    } catch (e) {
+      showRecoveryMsg(e.message, 'bad');
+      toast(e.message);
+      const wait = e.data && e.data.retryAfterSec;
+      if (wait) {
+        btn.dataset.cooling = '1';
+        startCooldown(btn, sub, wait, 'Reprint latest finished strip · 10s cooldown');
+        setTimeout(() => { delete btn.dataset.cooling; if (status) renderRecoveryState(status); }, (wait + 1) * 1000);
+      } else {
+        btn.disabled = false;
+        if (status) renderRecoveryState(status);
+      }
+    }
+  });
+  async function sendRecoveryReset(force) {
+    const btn = $('#recResetBtn'), sub = $('#recResetSub');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api('/api/admin/recovery/reset-session', { json: { force: !!force } });
+      hideForceReset();
+      toast(r.message || 'Session reset.', true);
+      showRecoveryMsg(r.message || 'Session reset to idle.', 'good');
+      log(r.message || 'Recovery session reset.');
+      startCooldown(btn, sub, 3, 'Clears hung state · guarded if active');
+    } catch (e) {
+      if (btn) btn.disabled = false;
+      if (e.status === 409 && e.data && e.data.requiresForce) {
+        if ($('#recForceMsg')) $('#recForceMsg').textContent = '⚠ ' + e.message;
+        if ($('#recForceRow')) $('#recForceRow').hidden = false;
+        showRecoveryMsg(e.message, 'bad');
+        clearTimeout(forceResetTimer);
+        forceResetTimer = setTimeout(hideForceReset, 12000);
+        return;
+      }
+      showRecoveryMsg(e.message, 'bad');
+      toast(e.message);
+    }
+  }
+  if ($('#recResetBtn')) $('#recResetBtn').addEventListener('click', () => sendRecoveryReset(false));
+  if ($('#recForceConfirmBtn')) $('#recForceConfirmBtn').addEventListener('click', () => sendRecoveryReset(true));
+  if ($('#recForceCancelBtn')) $('#recForceCancelBtn').addEventListener('click', () => { hideForceReset(); showRecoveryMsg('Session kept running.', ''); });
+
+  if ($('#recTestBtn')) $('#recTestBtn').addEventListener('click', async () => {
+    const btn = $('#recTestBtn'), sub = $('#recTestSub');
+    btn.disabled = true;
+    try {
+      const r = await api('/api/admin/recovery/test-lights-mic', { json: {} });
+      toast('Lights & Mic check complete.', true);
+      showRecoveryMsg(r.message || 'Lights & Mic check OK.', 'good');
+      log('Lights & Mic check: ' + (r.message || 'OK'));
+      btn.dataset.cooling = '1';
+      startCooldown(btn, sub, r.cooldownSec || 5, 'Short light pulse + mic check (idle only)');
+      setTimeout(() => { delete btn.dataset.cooling; if (status) renderRecoveryState(status); }, ((r.cooldownSec || 5) + 1) * 1000);
+    } catch (e) {
+      showRecoveryMsg(e.message, 'bad');
+      toast(e.message);
+      const wait = e.data && e.data.retryAfterSec;
+      if (wait) {
+        btn.dataset.cooling = '1';
+        startCooldown(btn, sub, wait, 'Short light pulse + mic check (idle only)');
+        setTimeout(() => { delete btn.dataset.cooling; if (status) renderRecoveryState(status); }, (wait + 1) * 1000);
+      } else {
+        btn.disabled = false;
+        if (status) renderRecoveryState(status);
+      }
+    }
+  });
+  if ($('#adminLogoutBtn')) $('#adminLogoutBtn').addEventListener('click', async () => {
+    try { await api('/api/admin/logout', { json: {} }); } catch (_) {}
+    window.location.href = '/admin';
+  });
+
+  // ---- Cloud Upload Queue (Google Drive) rendering & controls
+  function renderCloudQueue(c) {
+    if (!$('#cloudCard')) return;
+    const q = c || { configured: false, mode: 'disabled', stateLabel: 'Unconfigured', counts: { uploaded: 0, pending: 0, failed: 0 }, pausedByOperator: false, pausedBySession: false, activeItem: null, lastError: '', folderUrl: null };
+    const counts = q.counts || { uploaded: 0, pending: 0, failed: 0 };
+    if ($('#cloudCntUploaded')) $('#cloudCntUploaded').textContent = String(counts.uploaded || 0);
+    if ($('#cloudCntPending')) $('#cloudCntPending').textContent = String(counts.pending || 0);
+    if ($('#cloudCntFailed')) $('#cloudCntFailed').textContent = String(counts.failed || 0);
+
+    const badge = $('#cloudBadge');
+    if (badge) {
+      const cls = !q.configured ? '' : q.uploading ? 'ok' : counts.failed > 0 ? 'bad' : (q.pausedByOperator || q.pausedBySession || counts.pending > 0) ? 'warn' : 'ok';
+      badge.className = 'mic-badge' + (cls ? ' ' + cls : '');
+      badge.textContent = q.stateLabel || (q.configured ? 'Ready' : 'Unconfigured');
+    }
+
+    const link = $('#cloudFolderLink');
+    if (link) {
+      link.hidden = !q.folderUrl;
+      if (q.folderUrl) link.href = q.folderUrl;
+    }
+
+    const info = $('#cloudActiveInfo');
+    if (info) {
+      if (!q.configured) {
+        info.innerHTML = 'Drive upload is currently off — set <code>GDRIVE_CLIENT_ID</code> + <code>GDRIVE_CLIENT_SECRET</code> + <code>GDRIVE_REFRESH_TOKEN</code> (or <code>GDRIVE_RCLONE_REMOTE</code>) to enable post-session strip &amp; video uploads.';
+      } else if (q.uploading && q.activeItem) {
+        const a = q.activeItem;
+        const who = a.coupleNo ? `Couple ${a.coupleNo}` : a.sessionId;
+        info.textContent = `Uploading ${a.kind} (${a.remoteName || a.fileName}) for ${who} · mode: ${q.mode} · sequential (1 at a time)`;
+      } else if (q.pausedByOperator) {
+        info.textContent = `Queue paused by operator (${counts.pending || 0} waiting) · mode: ${q.mode}`;
+      } else if (q.pausedBySession) {
+        info.textContent = `Auto-paused while guest session / recording is active — resumes automatically once idle/done · mode: ${q.mode}`;
+      } else {
+        info.textContent = `Mode: ${q.mode} · uploads newest session first (strip first, then session video) whenever booth is idle/done.`;
+      }
+    }
+
+    const errBox = $('#cloudErrorBox');
+    if (errBox) {
+      errBox.hidden = !q.lastError;
+      errBox.textContent = q.lastError ? `Last upload error: ${q.lastError}` : '';
+    }
+
+    const pauseBtn = $('#cloudPauseBtn');
+    if (pauseBtn) {
+      pauseBtn.disabled = !q.configured;
+      pauseBtn.textContent = q.pausedByOperator ? '▶ Resume Queue' : '⏸ Pause Queue';
+      pauseBtn.dataset.paused = q.pausedByOperator ? '1' : '0';
+    }
+    const retryBtn = $('#cloudRetryBtn');
+    if (retryBtn) {
+      retryBtn.disabled = !q.configured || !(counts.failed > 0);
+      retryBtn.textContent = counts.failed > 0 ? `↻ Retry Failed (${counts.failed})` : '↻ Retry Failed';
+    }
+  }
+
+  if ($('#cloudPauseBtn')) $('#cloudPauseBtn').addEventListener('click', async () => {
+    const btn = $('#cloudPauseBtn');
+    const wantPaused = btn.dataset.paused !== '1';
+    btn.disabled = true;
+    try {
+      const r = await api('/api/admin/cloud/pause', { json: { paused: wantPaused } });
+      if (r.cloudUpload) renderCloudQueue(r.cloudUpload);
+      toast(wantPaused ? 'Cloud upload queue paused.' : 'Cloud upload queue resumed.', true);
+    } catch (e) {
+      toast(e.message);
+      btn.disabled = false;
+    }
+  });
+  if ($('#cloudRetryBtn')) $('#cloudRetryBtn').addEventListener('click', async () => {
+    const btn = $('#cloudRetryBtn');
+    btn.disabled = true;
+    try {
+      const r = await api('/api/admin/cloud/retry', { json: {} });
+      if (r.cloudUpload) renderCloudQueue(r.cloudUpload);
+      toast(`Queued ${r.retried || 0} failed session(s) for retry.`, true);
+    } catch (e) {
+      toast(e.message);
+      btn.disabled = false;
+    }
+  });
 
   api('/api/sessions').then(r => { $('#dataDir').textContent = 'Photos are stored in: ' + r.sessionsDir; }).catch(() => {});
   window.__admin = { renderer };

@@ -19,6 +19,7 @@
     <span class="pill" id="pSound"><span class="dot"></span>Sound</span>
     <span class="pill" id="pMic"><span class="dot"></span>Mic</span>
     <span class="pill" id="pServer"><span class="dot"></span>Server</span>
+    <button type="button" class="btn small ghost" id="adminLogoutBtn" hidden style="min-height:32px;padding:4px 12px;font-size:12px">🔒 Lock</button>
   </header>
 
   <div id="micAlertBanner" class="mic-banner" role="alert" hidden>
@@ -27,6 +28,36 @@
   </div>
 
   <main class="grid">
+    <!-- QUICK RECOVERY -->
+    <section class="card wide recovery-card" id="recoveryCard">
+      <div class="inline" style="justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+        <h2 style="margin:0">Quick Recovery</h2>
+        <span class="muted small" id="recPhaseHint">Safe staff shortcuts — active guest sessions are protected</span>
+      </div>
+      <div class="recovery-grid">
+        <button type="button" class="btn recovery-btn" id="recReprintBtn">
+          <span class="rec-title">🖨 Reprint Last Strip</span>
+          <span class="rec-sub" id="recReprintSub">Reprint latest finished strip · 10s cooldown</span>
+        </button>
+        <button type="button" class="btn ghost recovery-btn" id="recResetBtn">
+          <span class="rec-title">↺ Reset Stuck Session</span>
+          <span class="rec-sub" id="recResetSub">Clears hung state · guarded if active</span>
+        </button>
+        <button type="button" class="btn ghost recovery-btn" id="recTestBtn">
+          <span class="rec-title">💡🎙 Test Lights &amp; Mic</span>
+          <span class="rec-sub" id="recTestSub">Short light pulse + mic check (idle only)</span>
+        </button>
+      </div>
+      <div id="recForceRow" class="recovery-force" hidden>
+        <span id="recForceMsg">⚠ A guest session is currently active. Force-reset only if the booth is genuinely frozen:</span>
+        <div class="inline" style="gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn small" id="recForceConfirmBtn">⚠ Force Reset Now</button>
+          <button type="button" class="btn small ghost" id="recForceCancelBtn">Keep Session Running</button>
+        </div>
+      </div>
+      <div id="recoveryFeedback" class="recovery-feedback" hidden></div>
+    </section>
+
     <!-- STATUS -->
     <section class="card wide" id="statusCard">
       <h2>Booth status</h2>
@@ -55,6 +86,28 @@
         <a class="btn small ghost" href="/gallery" target="_blank">Photo gallery</a>
       </div>
       <div class="log" id="log"></div>
+    </section>
+
+    <!-- CLOUD UPLOAD QUEUE -->
+    <section class="card wide" id="cloudCard">
+      <div class="inline" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <div class="inline" style="gap:10px;flex-wrap:wrap">
+          <h2 style="margin:0">Cloud Upload Queue (Google Drive)</h2>
+          <span class="mic-badge" id="cloudBadge">Checking…</span>
+        </div>
+        <a id="cloudFolderLink" class="muted small" href="#" target="_blank" rel="noopener" hidden style="color:#ffb3b8">Open Drive folder ↗</a>
+      </div>
+      <div class="cloud-stats">
+        <div class="cloud-stat"><span class="num ok" id="cloudCntUploaded">0</span><span class="lbl">Uploaded</span></div>
+        <div class="cloud-stat"><span class="num warn" id="cloudCntPending">0</span><span class="lbl">Pending</span></div>
+        <div class="cloud-stat"><span class="num bad" id="cloudCntFailed">0</span><span class="lbl">Failed</span></div>
+      </div>
+      <div class="small muted" id="cloudActiveInfo" style="margin-top:8px">Configure <code>GDRIVE_CLIENT_ID</code> / <code>GDRIVE_REFRESH_TOKEN</code> or <code>GDRIVE_RCLONE_REMOTE</code> to enable automatic post-session uploads.</div>
+      <div class="cloud-error" id="cloudErrorBox" hidden></div>
+      <div class="actions" style="margin-top:12px">
+        <button type="button" class="btn small ghost" id="cloudPauseBtn">⏸ Pause Queue</button>
+        <button type="button" class="btn small ghost" id="cloudRetryBtn">↻ Retry Failed</button>
+      </div>
     </section>
 
     <!-- SCARE -->
