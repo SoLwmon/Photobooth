@@ -79,6 +79,11 @@
         this.master.connect(this.ctx.destination);
         // the jump-scare sound (scare video audio + sting) has its own volume, under the master volume
         this.scareBus = this.ctx.createGain(); this.scareBus.gain.value = 1; this.scareBus.connect(this.master);
+        // if the browser pauses the sound system (audio device change, mic closing at the end of a session…), wake it again
+        this.ctx.onstatechange = () => {
+          if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {});
+          if (this.onStateChange) this.onStateChange(this.ctx.state);
+        };
       }
       this.stingBuffer = null; this.stingUrl = null;
     }
@@ -170,7 +175,14 @@
       // connect directly to destination so Music volume is 100% independent of Jump-scare / Effects volume
       const g = this.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + fadeSec); g.connect(this.ctx.destination);
       const s = this.ctx.createBufferSource(); s.buffer = this.musicBuffer; s.loop = true; s.connect(g); s.start(t + 0.02);
+      // a looping source never ends by itself: if it does (audio device reset…), forget it so the display starts it again
+      s.onended = () => { if (this.musicSrc === s) { this.musicSrc = null; this.musicGain = null; if (this.onMusicLost) this.onMusicLost(); } };
       this.musicSrc = s; this.musicGain = g; return true;
+    }
+    /** Start the music over from the beginning (fresh source), e.g. when a session ends. */
+    restartMusic(level = this.musicLevel || 0.4, fadeSec = 1.5) {
+      if (this.musicSrc) this.stopMusic(0.4);
+      return this.playMusic(level, fadeSec);
     }
     setMusicLevel(level, fadeSec = 0.3) {
       this.musicLevel = level;
@@ -188,7 +200,7 @@
     stopMusic(fadeSec = 0.6) {
       if (!this.musicSrc) return;
       const s = this.musicSrc, g = this.musicGain, t = this.ctx.currentTime;
-      this.musicSrc = null; this.musicGain = null;
+      this.musicSrc = null; this.musicGain = null; this.musicDucked = false;
       g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + Math.max(0.02, fadeSec));
       try { s.stop(t + Math.max(0.02, fadeSec) + 0.05); } catch (_) {}
     }

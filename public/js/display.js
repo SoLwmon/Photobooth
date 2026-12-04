@@ -280,6 +280,10 @@
     if (s.sessionId !== prev.sessionId || s.phase !== 'shooting') finishedQuestion = 0;
     if (s.sessionId !== prev.sessionId) musicDoneFor = null;
     if (s.phase !== prev.phase && s.phase !== 'idle') musicTest = false;
+    // a session just ended (QR scanned, timed out or cancelled): start the music over from the top for the next couple
+    if (s.phase === 'idle' && prev.phase && prev.phase !== 'idle' && audio.musicPlaying && !musicTest) {
+      audio.stopMusic(0.6); musicStageNow = null; logRemote('Session over: music starting again from the beginning');
+    }
     syncMusic();
     document.body.className = document.body.className.replace(/\bphase-\S+/g, '').trim() + ' phase-' + s.phase;
     // English and Chinese together (a session could still ask for just one)
@@ -1178,6 +1182,15 @@
     else if (!window.matchMedia('(display-mode: fullscreen)').matches) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
   });
   setTimeout(checkAudio, 300);
+  // Music watchdog: if the music should be playing but isn't (the sound system paused, or the track's player was
+  // lost at the end of a session), wake the sound system and start it again.
+  audio.onMusicLost = () => { musicStageNow = null; logRemote('Music player was lost, starting it again'); setTimeout(syncMusic, 300); };
+  audio.onStateChange = (st) => { if (st === 'running' && settings) syncMusic(); };
+  setInterval(() => {
+    if (!settings || musicTest || demotedNow || !musicUrl() || !musicStage()) return;
+    if (!audio.running) { audio.resume().then(() => { if (audio.running) syncMusic(); }); return; }
+    if (!audio.musicPlaying) syncMusic();
+  }, 4000);
 
   let wakeLock = null;
   async function keepAwake() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {} }
